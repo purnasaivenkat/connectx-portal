@@ -1,0 +1,295 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Calendar, Plus, Sparkles, Trash2, Trophy, Users } from 'lucide-react';
+import type { Hackathon, HackathonStatus } from '@/types';
+import { useAuth } from '@/context/AuthContext';
+import { hackathonsService } from '@/services/api';
+import { formatDate } from '@/utils/formatters';
+import { Badge, Button, Card, EmptyState, Modal, PageHeader } from '@/components/ui';
+
+export function HackathonsHubPage() {
+  const { can } = useAuth();
+  const [hackathons, setHackathons] = useState<Hackathon[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const [form, setForm] = useState({
+    title: '',
+    organizer: 'ConnectX Placement Club',
+    sponsorCompanyName: '',
+    mode: 'hybrid' as 'online' | 'offline' | 'hybrid',
+    startDate: '2027-01-20',
+    endDate: '2027-01-22',
+    registrationDeadline: '2027-01-15',
+    maxTeamSize: 4,
+    prizePool: '₹2,00,000',
+    ppoOpportunity: true,
+    tracksText: 'AI Agents, FinTech Security, Cloud Tooling',
+    description: '',
+  });
+
+  useEffect(() => {
+    hackathonsService.list().then(setHackathons);
+  }, []);
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    const created = await hackathonsService.create({
+      ...form,
+      status: 'registration_open',
+      tracks: form.tracksText.split(',').map((t) => t.trim()).filter(Boolean),
+    });
+    setHackathons((prev) => [created, ...prev]);
+    setCreateOpen(false);
+  };
+
+  const handleStatusChange = async (id: string, status: HackathonStatus) => {
+    const updated = await hackathonsService.updateStatus(id, status);
+    setHackathons((prev) => prev.map((h) => (h.id === id ? updated : h)));
+  };
+
+  const handleDelete = async (id: string) => {
+    await hackathonsService.remove(id);
+    setHackathons((prev) => prev.filter((h) => h.id !== id));
+  };
+
+  const statusBadge = (st: HackathonStatus) => {
+    switch (st) {
+      case 'registration_open':
+        return <Badge variant="success">Registration Open</Badge>;
+      case 'live':
+        return <Badge variant="danger">Live Now</Badge>;
+      case 'upcoming':
+        return <Badge variant="info">Upcoming</Badge>;
+      case 'judging':
+        return <Badge variant="violet">Judging</Badge>;
+      default:
+        return <Badge variant="neutral">Completed</Badge>;
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Hackathons Hub Management"
+        description="Coordinate corporate-sponsored hiring hackathons, problem tracks, and PPO fast-track events."
+        actions={
+          can('hackathons:write') && (
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus className="h-4 w-4" />
+              Create Hackathon
+            </Button>
+          )
+        }
+      />
+
+      {hackathons.length === 0 ? (
+        <EmptyState
+          icon={<Trophy className="h-5 w-5" />}
+          title="No hackathons scheduled yet"
+          description="Launch a campus or corporate-sponsored hackathon to publish it to the Student Portal."
+          action={
+            can('hackathons:write') && (
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <Plus className="h-4 w-4" />
+                Create Hackathon
+              </Button>
+            )
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {hackathons.map((hack) => (
+          <Card key={hack.id} className="flex flex-col justify-between p-5">
+            <div>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-uai-green-tint text-uai-green-dark">
+                    <Trophy className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-uai-navy">{hack.title}</h3>
+                    <p className="text-xs text-slate-500">{hack.organizer}</p>
+                  </div>
+                </div>
+                {statusBadge(hack.status)}
+              </div>
+
+              <p className="mt-3 text-xs text-slate-600">{hack.description}</p>
+
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {hack.tracks.map((tr) => (
+                  <Badge key={tr} variant="info">
+                    {tr}
+                  </Badge>
+                ))}
+                {hack.ppoOpportunity && (
+                  <Badge variant="violet">
+                    <Sparkles className="h-3 w-3" /> PPO Fast-Track
+                  </Badge>
+                )}
+              </div>
+
+              <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl bg-uai-canvas p-3 text-xs">
+                <div>
+                  <p className="text-slate-500">Prize Pool</p>
+                  <p className="mt-0.5 font-semibold text-uai-navy">{hack.prizePool}</p>
+                </div>
+                <div>
+                  <p className="text-slate-500">Dates</p>
+                  <p className="mt-0.5 font-semibold text-uai-navy">
+                    {formatDate(hack.startDate)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500">Registered Teams</p>
+                  <p className="mt-0.5 inline-flex items-center gap-1 font-semibold text-uai-royal">
+                    <Users className="h-3.5 w-3.5" /> {hack.registeredTeamsCount} teams
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {can('hackathons:write') && (
+              <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
+                <span className="inline-flex items-center gap-1 text-slate-500">
+                  <Calendar className="h-3.5 w-3.5" /> Reg deadline: {formatDate(hack.registrationDeadline)}
+                </span>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={hack.status}
+                    onChange={(e) => void handleStatusChange(hack.id, e.target.value as HackathonStatus)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium"
+                  >
+                    <option value="upcoming">Upcoming</option>
+                    <option value="registration_open">Registration Open</option>
+                    <option value="live">Live</option>
+                    <option value="judging">Judging</option>
+                    <option value="completed">Completed</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(hack.id)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                    title="Delete hackathon"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </Card>
+          ))}
+        </div>
+      )}
+
+      <Modal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Launch New Hackathon"
+        subtitle="Publishes directly to Student Portal Hackathons Hub."
+      >
+        <form onSubmit={handleCreate} className="space-y-3.5 text-sm">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Hackathon Title</label>
+            <input
+              required
+              value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Organizer</label>
+              <input
+                required
+                value={form.organizer}
+                onChange={(e) => setForm({ ...form, organizer: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Sponsor Company</label>
+              <input
+                value={form.sponsorCompanyName}
+                onChange={(e) => setForm({ ...form, sponsorCompanyName: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Start Date</label>
+              <input
+                type="date"
+                value={form.startDate}
+                onChange={(e) => setForm({ ...form, startDate: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">End Date</label>
+              <input
+                type="date"
+                value={form.endDate}
+                onChange={(e) => setForm({ ...form, endDate: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Reg Deadline</label>
+              <input
+                type="date"
+                value={form.registrationDeadline}
+                onChange={(e) => setForm({ ...form, registrationDeadline: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Prize Pool</label>
+              <input
+                required
+                value={form.prizePool}
+                onChange={(e) => setForm({ ...form, prizePool: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Tracks (comma-separated)</label>
+              <input
+                value={form.tracksText}
+                onChange={(e) => setForm({ ...form, tracksText: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Description</label>
+            <textarea
+              rows={2}
+              required
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={form.ppoOpportunity}
+              onChange={(e) => setForm({ ...form, ppoOpportunity: e.target.checked })}
+            />
+            Includes Pre-Placement Offer (PPO) / Interview fast-track
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit">Create Hackathon</Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

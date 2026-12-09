@@ -1,0 +1,709 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Briefcase, Calendar, CheckCircle2, Edit3, MapPin, Plus, Shield, Trash2 } from 'lucide-react';
+import {
+  ACADEMIC_BATCHES,
+  type BatchCohort,
+  type Company,
+  type DriveStatus,
+  type DriveType,
+  type PlacementDrive,
+} from '@/types';
+import { useAuth } from '@/context/AuthContext';
+import { companiesService, drivesService } from '@/services/api';
+import { formatDate } from '@/utils/formatters';
+import { Badge, Button, Card, EmptyState, Modal, PageHeader } from '@/components/ui';
+
+export function PlacementDrivesPage() {
+  const { user, can } = useAuth();
+  const [searchParams] = useSearchParams();
+  const [drives, setDrives] = useState<PlacementDrive[]>([]);
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [statusFilter, setStatusFilter] = useState<DriveStatus | 'ALL'>('ALL');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingDriveId, setEditingDriveId] = useState<string | null>(null);
+
+  const [companyMode, setCompanyMode] = useState<'existing' | 'new'>('new');
+  const [form, setForm] = useState({
+    companyId: '',
+    newCompanyName: '',
+    newCompanyIndustry: 'Technology',
+    title: '',
+    roleName: '',
+    driveType: 'full_time' as DriveType,
+    ctcDisplay: '12.0 LPA',
+    ctcNumericLpa: 12,
+    stipendDisplay: '',
+    location: 'Mumbai / Bengaluru',
+    workMode: 'hybrid' as 'onsite' | 'hybrid' | 'remote',
+    applicationDeadline: '2026-12-24',
+    driveDate: '2026-12-29',
+    minCgpa: 7.0,
+    maxBacklogs: 0,
+    minTenthPercent: 75,
+    minTwelfthPercent: 75,
+    allowedBatches: ['2023-2027'] as BatchCohort[],
+    allowAlreadyPlaced: false,
+    roundsText: 'Online Assessment, Technical Round 1, HR Interview',
+    description: '',
+  });
+
+  useEffect(() => {
+    Promise.all([drivesService.list(), companiesService.list()]).then(([dr, co]) => {
+      setDrives(dr);
+      setCompanies(co);
+      const paramCompanyId = searchParams.get('companyId');
+      if (co.length > 0) {
+        setCompanyMode('existing');
+        const targetId =
+          paramCompanyId && co.some((c) => c.id === paramCompanyId) ? paramCompanyId : co[0].id;
+        setForm((f) => ({ ...f, companyId: targetId }));
+        if (paramCompanyId) {
+          setEditingDriveId(null);
+          setModalOpen(true);
+        }
+      } else {
+        setCompanyMode('new');
+      }
+    });
+  }, [searchParams]);
+
+  const openCreateModal = () => {
+    setEditingDriveId(null);
+    setCompanyMode(companies.length > 0 ? 'existing' : 'new');
+    setForm({
+      companyId: companies[0]?.id ?? '',
+      newCompanyName: '',
+      newCompanyIndustry: 'Technology',
+      title: '',
+      roleName: '',
+      driveType: 'full_time',
+      ctcDisplay: '12.0 LPA',
+      ctcNumericLpa: 12,
+      stipendDisplay: '',
+      location: 'Mumbai / Bengaluru',
+      workMode: 'hybrid',
+      applicationDeadline: '2026-12-24',
+      driveDate: '2026-12-29',
+      minCgpa: 7.0,
+      maxBacklogs: 0,
+      minTenthPercent: 75,
+      minTwelfthPercent: 75,
+      allowedBatches: ['2023-2027'],
+      allowAlreadyPlaced: false,
+      roundsText: 'Online Assessment, Technical Round 1, HR Interview',
+      description: '',
+    });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (drive: PlacementDrive) => {
+    setEditingDriveId(drive.id);
+    setCompanyMode('existing');
+    setForm({
+      companyId: drive.companyId,
+      newCompanyName: '',
+      newCompanyIndustry: 'Technology',
+      title: drive.title,
+      roleName: drive.roleName,
+      driveType: drive.driveType,
+      ctcDisplay: drive.ctcDisplay,
+      ctcNumericLpa: drive.ctcNumericLpa,
+      stipendDisplay: drive.stipendDisplay ?? '',
+      location: drive.location,
+      workMode: drive.workMode,
+      applicationDeadline: drive.applicationDeadline,
+      driveDate: drive.driveDate,
+      minCgpa: drive.eligibility.minCgpa,
+      maxBacklogs: drive.eligibility.maxBacklogs,
+      minTenthPercent: drive.eligibility.minTenthPercent ?? 75,
+      minTwelfthPercent: drive.eligibility.minTwelfthPercent ?? 75,
+      allowedBatches: drive.eligibility.allowedBatches,
+      allowAlreadyPlaced: drive.eligibility.allowAlreadyPlaced,
+      roundsText: drive.rounds.join(', '),
+      description: drive.description,
+    });
+    setModalOpen(true);
+  };
+
+  const toggleBatch = (b: BatchCohort) => {
+    setForm((prev) => ({
+      ...prev,
+      allowedBatches: prev.allowedBatches.includes(b)
+        ? prev.allowedBatches.filter((item) => item !== b)
+        : [...prev.allowedBatches, b],
+    }));
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+
+    const eligibilityPayload = {
+      minCgpa: form.minCgpa,
+      maxBacklogs: form.maxBacklogs,
+      minTenthPercent: form.minTenthPercent,
+      minTwelfthPercent: form.minTwelfthPercent,
+      allowedBatches: form.allowedBatches.length ? form.allowedBatches : (['2023-2027'] as BatchCohort[]),
+      allowAlreadyPlaced: form.allowAlreadyPlaced,
+    };
+
+    const roundsArray = form.roundsText
+      .split(',')
+      .map((r) => r.trim())
+      .filter(Boolean);
+
+    if (editingDriveId) {
+      const updated = await drivesService.update(editingDriveId, {
+        title: form.title,
+        roleName: form.roleName,
+        driveType: form.driveType,
+        ctcDisplay: form.ctcDisplay,
+        ctcNumericLpa: form.ctcNumericLpa,
+        stipendDisplay: form.stipendDisplay.trim() || undefined,
+        location: form.location,
+        workMode: form.workMode,
+        applicationDeadline: form.applicationDeadline,
+        driveDate: form.driveDate,
+        eligibility: eligibilityPayload,
+        rounds: roundsArray,
+        description: form.description,
+      });
+      setDrives((prev) => prev.map((d) => (d.id === editingDriveId ? updated : d)));
+      setModalOpen(false);
+      setEditingDriveId(null);
+      return;
+    }
+
+    let targetCompanyId = form.companyId;
+    let targetCompanyName = companies.find((c) => c.id === form.companyId)?.name ?? '';
+
+    if (companyMode === 'new' || !targetCompanyId) {
+      const createdCompany = await companiesService.create({
+        name: form.newCompanyName.trim(),
+        industry: form.newCompanyIndustry.trim() || 'Technology',
+        tier: form.ctcNumericLpa >= 18 ? 'super_dream' : form.ctcNumericLpa >= 12 ? 'dream' : 'core',
+        website: 'https://example.com',
+        hqLocation: form.location,
+        hrContactName: 'HR Team',
+        hrContactEmail: 'hr@company.com',
+        hrContactPhone: '—',
+        mouSigned: true,
+        status: 'active',
+        avgCtcLpa: form.ctcNumericLpa,
+      });
+      setCompanies((prev) => [createdCompany, ...prev]);
+      targetCompanyId = createdCompany.id;
+      targetCompanyName = createdCompany.name;
+    }
+
+    const created = await drivesService.create({
+      companyId: targetCompanyId,
+      companyName: targetCompanyName,
+      title: form.title,
+      roleName: form.roleName,
+      driveType: form.driveType,
+      ctcDisplay: form.ctcDisplay,
+      ctcNumericLpa: form.ctcNumericLpa,
+      stipendDisplay: form.stipendDisplay.trim() || undefined,
+      location: form.location,
+      workMode: form.workMode,
+      status: can('drives:publish') ? 'open' : 'draft',
+      applicationDeadline: form.applicationDeadline,
+      driveDate: form.driveDate,
+      eligibility: eligibilityPayload,
+      rounds: roundsArray,
+      description: form.description,
+      createdBy: user?.fullName ?? 'Admin',
+    });
+
+    setDrives((prev) => [created, ...prev]);
+    setModalOpen(false);
+  };
+
+  const handleStatusChange = async (id: string, status: DriveStatus) => {
+    const updated = await drivesService.updateStatus(id, status);
+    setDrives((prev) => prev.map((d) => (d.id === id ? updated : d)));
+  };
+
+  const handleDelete = async (id: string) => {
+    await drivesService.remove(id);
+    setDrives((prev) => prev.filter((d) => d.id !== id));
+  };
+
+  const statusBadge = (status: DriveStatus) => {
+    switch (status) {
+      case 'open':
+        return <Badge variant="success">Open for Students</Badge>;
+      case 'ongoing':
+        return <Badge variant="info">Ongoing Rounds</Badge>;
+      case 'draft':
+        return <Badge variant="warning">Draft</Badge>;
+      case 'closed':
+        return <Badge variant="neutral">Closed</Badge>;
+      default:
+        return <Badge variant="danger">Cancelled</Badge>;
+    }
+  };
+
+  const filteredDrives =
+    statusFilter === 'ALL' ? drives : drives.filter((d) => d.status === statusFilter);
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Placement Drive Management"
+        description="Configure campus drives, Eligibility Engine rules, and selection rounds synced with the Student Portal."
+        actions={
+          can('drives:write') && (
+            <Button size="sm" onClick={openCreateModal}>
+              <Plus className="h-4 w-4" />
+              Create Placement Drive
+            </Button>
+          )
+        }
+      />
+
+      {/* Status Filter Pills */}
+      <div className="flex flex-wrap gap-2">
+        {(['ALL', 'open', 'ongoing', 'draft', 'closed'] as const).map((st) => (
+          <button
+            key={st}
+            type="button"
+            onClick={() => setStatusFilter(st)}
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+              statusFilter === st
+                ? 'border-uai-royal bg-uai-royal text-white'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-uai-royal/40 hover:bg-uai-canvas'
+            }`}
+          >
+            {st === 'ALL' ? `All (${drives.length})` : st.charAt(0).toUpperCase() + st.slice(1)}
+          </button>
+        ))}
+      </div>
+
+      <div className="space-y-4">
+        {filteredDrives.length === 0 ? (
+          <EmptyState
+            icon={<Briefcase className="h-5 w-5" />}
+            title="No placement drives yet"
+            description="Create a campus placement drive with eligibility rules, CTC/stipend, work mode, and selection rounds."
+            action={
+              can('drives:write') && (
+                <Button size="sm" onClick={openCreateModal}>
+                  <Plus className="h-4 w-4" />
+                  Create Placement Drive
+                </Button>
+              )
+            }
+          />
+        ) : (
+          filteredDrives.map((drive) => (
+            <Card key={drive.id} className="p-5">
+              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="inline-flex items-center gap-1.5 text-base font-bold text-uai-navy">
+                      <Briefcase className="h-4 w-4 text-uai-royal" />
+                      {drive.companyName}
+                    </span>
+                    <span className="text-sm font-medium text-slate-600">— {drive.title}</span>
+                    {statusBadge(drive.status)}
+                    <Badge variant="neutral">{drive.driveType.replace('_', ' ')}</Badge>
+                  </div>
+
+                  <p className="text-xs text-slate-600">{drive.description}</p>
+
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
+                    <span className="font-semibold text-slate-800">{drive.ctcDisplay}</span>
+                    {drive.stipendDisplay && (
+                      <span className="font-medium text-uai-royal">Stipend: {drive.stipendDisplay}</span>
+                    )}
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="h-3.5 w-3.5" /> {drive.location} ({drive.workMode})
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="h-3.5 w-3.5" /> Deadline: {formatDate(drive.applicationDeadline)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-uai-royal-tint px-2 py-1 text-[11px] font-medium text-uai-navy">
+                      <Shield className="h-3 w-3 text-uai-royal" />
+                      Min CGPA: {drive.eligibility.minCgpa} • Max Backlogs: {drive.eligibility.maxBacklogs}
+                      {drive.eligibility.minTenthPercent ? ` • 10th >= ${drive.eligibility.minTenthPercent}%` : ''}
+                      {drive.eligibility.minTwelfthPercent ? ` • 12th >= ${drive.eligibility.minTwelfthPercent}%` : ''}
+                    </span>
+                    <span className="rounded-md bg-uai-green-tint px-2 py-1 text-[11px] font-medium text-uai-green-dark">
+                      Batches: {drive.eligibility.allowedBatches.join(', ')}
+                    </span>
+                    {drive.eligibility.allowAlreadyPlaced && (
+                      <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700">
+                        Open to Placed Students
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 flex-col items-start gap-3 lg:items-end">
+                  <div className="flex gap-5 rounded-xl border border-uai-border bg-white px-4 py-2.5 text-center">
+                    <div>
+                      <p className="text-base font-bold text-uai-navy">{drive.applicantsCount}</p>
+                      <p className="text-[11px] text-slate-500">Applicants</p>
+                    </div>
+                    <div>
+                      <p className="text-base font-bold text-uai-royal">{drive.shortlistedCount}</p>
+                      <p className="text-[11px] text-slate-500">Shortlisted</p>
+                    </div>
+                    <div>
+                      <p className="text-base font-bold text-uai-green-dark">{drive.selectedCount}</p>
+                      <p className="text-[11px] text-slate-500">Selected</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {can('drives:write') && (
+                      <Button variant="outline" size="sm" onClick={() => openEditModal(drive)}>
+                        <Edit3 className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                    )}
+                    {can('drives:publish') && (
+                      <>
+                        {drive.status === 'draft' && (
+                          <Button size="sm" onClick={() => void handleStatusChange(drive.id, 'open')}>
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Publish Drive
+                          </Button>
+                        )}
+                        {drive.status === 'open' && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void handleStatusChange(drive.id, 'ongoing')}
+                          >
+                            Mark Ongoing
+                          </Button>
+                        )}
+                        {(drive.status === 'open' || drive.status === 'ongoing') && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void handleStatusChange(drive.id, 'closed')}
+                          >
+                            Close Drive
+                          </Button>
+                        )}
+                      </>
+                    )}
+                    {can('drives:write') && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(drive.id)}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                        title="Delete drive"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <p className="text-[11px] font-medium text-slate-500">
+                  Selection Rounds: <span className="text-slate-700">{drive.rounds.join('  →  ')}</span>
+                </p>
+              </div>
+            </Card>
+          ))
+        )}
+      </div>
+
+      {/* Create / Edit Drive Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingDriveId ? 'Edit Placement Drive' : 'Create New Placement Drive'}
+        subtitle="Configure company, role, package, work mode, and Eligibility Engine criteria."
+        maxWidth="max-w-2xl"
+      >
+        <form onSubmit={handleSubmit} className="space-y-4 text-sm">
+          {!editingDriveId && (
+            <div className="rounded-xl border border-uai-border bg-uai-royal-tint/40 p-3.5">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold text-uai-navy">Recruiting Company</span>
+                {companies.length > 0 && (
+                  <div className="flex gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setCompanyMode('existing')}
+                      className={`rounded-md px-2.5 py-1 font-medium cursor-pointer ${
+                        companyMode === 'existing'
+                          ? 'bg-uai-royal text-white'
+                          : 'border border-uai-border bg-white text-uai-royal'
+                      }`}
+                    >
+                      Select Existing ({companies.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCompanyMode('new')}
+                      className={`rounded-md px-2.5 py-1 font-medium cursor-pointer ${
+                        companyMode === 'new'
+                          ? 'bg-uai-royal text-white'
+                          : 'border border-uai-border bg-white text-uai-royal'
+                      }`}
+                    >
+                      + New Company
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {companyMode === 'existing' && companies.length > 0 ? (
+                <select
+                  required
+                  value={form.companyId}
+                  onChange={(e) => setForm({ ...form, companyId: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.industry})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <input
+                    required
+                    value={form.newCompanyName}
+                    onChange={(e) => setForm({ ...form, newCompanyName: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    placeholder="Enter Company Name"
+                  />
+                  <input
+                    value={form.newCompanyIndustry}
+                    onChange={(e) => setForm({ ...form, newCompanyIndustry: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    placeholder="Industry (e.g., AI / FinTech)"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Drive Title</label>
+              <input
+                required
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                placeholder="e.g., Campus Hiring 2027"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Role Name</label>
+              <input
+                required
+                value={form.roleName}
+                onChange={(e) => setForm({ ...form, roleName: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                placeholder="e.g., Software Engineer"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Drive Type</label>
+              <select
+                value={form.driveType}
+                onChange={(e) => setForm({ ...form, driveType: e.target.value as DriveType })}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="full_time">Full-Time</option>
+                <option value="ppo_internship">Internship + PPO</option>
+                <option value="internship">Internship Only</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">CTC Display</label>
+              <input
+                required
+                value={form.ctcDisplay}
+                onChange={(e) => setForm({ ...form, ctcDisplay: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Numeric CTC (LPA)</label>
+              <input
+                type="number"
+                step="0.5"
+                value={form.ctcNumericLpa}
+                onChange={(e) => setForm({ ...form, ctcNumericLpa: Number(e.target.value) })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Work Mode</label>
+              <select
+                value={form.workMode}
+                onChange={(e) =>
+                  setForm({ ...form, workMode: e.target.value as 'onsite' | 'hybrid' | 'remote' })
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="onsite">Onsite</option>
+                <option value="hybrid">Hybrid</option>
+                <option value="remote">Remote</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Location</label>
+              <input
+                required
+                value={form.location}
+                onChange={(e) => setForm({ ...form, location: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          {(form.driveType === 'internship' || form.driveType === 'ppo_internship') && (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Internship Stipend (optional)
+              </label>
+              <input
+                value={form.stipendDisplay}
+                onChange={(e) => setForm({ ...form, stipendDisplay: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                placeholder="e.g., ₹50,000 / month"
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Min CGPA</label>
+              <input
+                type="number"
+                step="0.1"
+                value={form.minCgpa}
+                onChange={(e) => setForm({ ...form, minCgpa: Number(e.target.value) })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Max Backlogs</label>
+              <input
+                type="number"
+                value={form.maxBacklogs}
+                onChange={(e) => setForm({ ...form, maxBacklogs: Number(e.target.value) })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Min 10th %</label>
+              <input
+                type="number"
+                value={form.minTenthPercent}
+                onChange={(e) => setForm({ ...form, minTenthPercent: Number(e.target.value) })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Min 12th %</label>
+              <input
+                type="number"
+                value={form.minTwelfthPercent}
+                onChange={(e) => setForm({ ...form, minTwelfthPercent: Number(e.target.value) })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Application Deadline</label>
+              <input
+                type="date"
+                value={form.applicationDeadline}
+                onChange={(e) => setForm({ ...form, applicationDeadline: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Drive Date</label>
+              <input
+                type="date"
+                value={form.driveDate}
+                onChange={(e) => setForm({ ...form, driveDate: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-700">Allowed Year Batches</label>
+            <div className="flex flex-wrap gap-2">
+              {ACADEMIC_BATCHES.map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  onClick={() => toggleBatch(b)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                    form.allowedBatches.includes(b)
+                      ? 'border-uai-royal bg-uai-royal-tint text-uai-royal'
+                      : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  {b}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={form.allowAlreadyPlaced}
+              onChange={(e) => setForm({ ...form, allowAlreadyPlaced: e.target.checked })}
+            />
+            Allow already-placed students to apply (Dream / Upgrade policy)
+          </label>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Rounds (comma-separated)</label>
+            <input
+              value={form.roundsText}
+              onChange={(e) => setForm({ ...form, roundsText: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Job Description Summary</label>
+            <textarea
+              rows={2}
+              required
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              placeholder="Role responsibilities, tech stack, and eligibility notes..."
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit">{editingDriveId ? 'Save Changes' : 'Create Drive'}</Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

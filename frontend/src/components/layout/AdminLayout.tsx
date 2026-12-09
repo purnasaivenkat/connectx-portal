@@ -1,0 +1,319 @@
+import { useState, type ComponentType } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import {
+  BarChart3,
+  BookOpen,
+  Bot,
+  Briefcase,
+  Building2,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  GitMerge,
+  GraduationCap,
+  LayoutDashboard,
+  LogOut,
+  Mail,
+  Menu,
+  Settings,
+  ShieldCheck,
+  Trophy,
+  X,
+} from 'lucide-react';
+import type { AdminRole, Permission } from '@/types';
+import { useAuth } from '@/context/AuthContext';
+import { getRoleLabel, ROLE_DEFINITIONS } from '@/rbac/permissions';
+import { API_CONFIG } from '@/services/api';
+import { cn } from '@/utils/cn';
+import { Badge } from '@/components/ui';
+
+interface NavItem {
+  label: string;
+  to: string;
+  icon: ComponentType<{ className?: string }>;
+  permission: Permission;
+}
+
+interface NavGroup {
+  title: string;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    title: 'Overview',
+    items: [
+      { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard, permission: 'dashboard:view' },
+    ],
+  },
+  {
+    title: 'Placement Core',
+    items: [
+      { label: 'Student Management', to: '/students', icon: GraduationCap, permission: 'students:read' },
+      { label: 'Company Management', to: '/companies', icon: Building2, permission: 'companies:read' },
+      { label: 'Placement Drives', to: '/drives', icon: Briefcase, permission: 'drives:read' },
+      { label: 'Applications', to: '/applications', icon: ClipboardList, permission: 'applications:read' },
+      { label: 'Recruitment & Selection', to: '/recruitment', icon: GitMerge, permission: 'recruitment:read' },
+    ],
+  },
+  {
+    title: 'Engagement & Knowledge',
+    items: [
+      { label: 'Hackathons Hub', to: '/hackathons', icon: Trophy, permission: 'hackathons:read' },
+      { label: 'Placement Guidelines', to: '/guidelines', icon: BookOpen, permission: 'guidelines:read' },
+      { label: 'RAG Assistant', to: '/rag-assistant', icon: Bot, permission: 'rag:query' },
+    ],
+  },
+  {
+    title: 'Operations & Insights',
+    items: [
+      { label: 'Email Automation', to: '/email-automation', icon: Mail, permission: 'emails:read' },
+      { label: 'Calendar & Scheduling', to: '/calendar', icon: CalendarDays, permission: 'calendar:read' },
+      { label: 'Analytics & Reports', to: '/analytics', icon: BarChart3, permission: 'analytics:read' },
+    ],
+  },
+  {
+    title: 'Administration',
+    items: [
+      { label: 'Settings', to: '/settings', icon: Settings, permission: 'settings:read' },
+    ],
+  },
+];
+
+export function AdminLayout() {
+  const { user, can, logout, switchDemoRole } = useAuth();
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const location = useLocation();
+
+  const currentNavItem = NAV_GROUPS.flatMap((g) => g.items).find((i) =>
+    location.pathname.startsWith(i.to)
+  );
+
+  const renderSidebarContent = (isMobile = false) => (
+    <div className="flex h-full flex-col bg-uai-navy text-white">
+      {/* University Brand Header */}
+      <div className="flex h-16 items-center justify-between border-b border-white/12 px-4">
+        <div className="flex items-center gap-2.5 overflow-hidden">
+          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-uai-royal font-bold text-white shadow-xs ring-1 ring-white/20">
+            CX
+            <span className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-uai-navy bg-uai-green" />
+          </div>
+          {(!collapsed || isMobile) && (
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold tracking-tight text-white">ConnectX Admin</p>
+              <p className="truncate text-[11px] font-semibold text-uai-green">Universal AI University</p>
+            </div>
+          )}
+        </div>
+        {isMobile ? (
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            className="rounded-lg p-1.5 text-white/80 hover:bg-uai-navy-soft hover:text-white"
+            aria-label="Close navigation"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            className="hidden rounded-lg p-1.5 text-white/80 hover:bg-uai-navy-soft hover:text-white lg:inline-flex cursor-pointer"
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </button>
+        )}
+      </div>
+
+      {/* Navigation Links */}
+      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        {NAV_GROUPS.map((group) => {
+          const visibleItems = group.items.filter((item) => can(item.permission));
+          if (!visibleItems.length) return null;
+          return (
+            <div key={group.title}>
+              {(!collapsed || isMobile) && (
+                <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+                  {group.title}
+                </p>
+              )}
+              <div className="space-y-1">
+                {visibleItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      onClick={() => setMobileOpen(false)}
+                      title={collapsed && !isMobile ? item.label : undefined}
+                      className={({ isActive }) =>
+                        cn(
+                          'group flex items-center gap-3 rounded-lg border-l-[3px] px-2.5 py-2 text-sm font-medium transition-all duration-150',
+                          isActive
+                            ? 'border-uai-green bg-uai-royal/90 text-white shadow-xs'
+                            : 'border-transparent text-white/90 hover:border-uai-green/60 hover:bg-uai-royal/30 hover:text-white',
+                          collapsed && !isMobile && 'justify-center border-l-0 px-2'
+                        )
+                      }
+                    >
+                      {({ isActive }) => (
+                        <>
+                          <Icon
+                            className={cn(
+                              'h-4 w-4 shrink-0 transition-colors duration-150',
+                              isActive
+                                ? 'text-uai-green'
+                                : 'text-white/90 group-hover:text-uai-green'
+                            )}
+                          />
+                          {(!collapsed || isMobile) && <span className="truncate">{item.label}</span>}
+                        </>
+                      )}
+                    </NavLink>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </nav>
+
+      {/* Footer Info */}
+      {(!collapsed || isMobile) && (
+        <div className="border-t border-white/12 p-3">
+          <div className="rounded-lg border border-white/12 bg-uai-navy-deep p-2.5 text-xs">
+            <div className="flex items-center justify-between text-white">
+              <span className="font-medium">Placement Cell Ops</span>
+              <span className="inline-flex h-2 w-2 rounded-full bg-uai-green" />
+            </div>
+            <p className="mt-1 text-[11px] text-white/75">
+              {API_CONFIG.useMockApi ? 'Mock Data Adapter Active' : 'Express API Connected'}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-white">
+      {/* Desktop Sidebar */}
+      <aside
+        className={cn(
+          'hidden shrink-0 border-r border-uai-navy-deep transition-all duration-200 lg:block',
+          collapsed ? 'w-18' : 'w-64'
+        )}
+      >
+        <div className="sticky top-0 h-screen">{renderSidebarContent(false)}</div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-uai-navy/60 backdrop-blur-xs"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside className="relative z-10 w-68 max-w-[85vw]">{renderSidebarContent(true)}</aside>
+        </div>
+      )}
+
+      {/* Main Content Shell */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Official University Olive-Green & Cobalt-Blue Top Strip */}
+        <div className="hidden h-7 items-center justify-between bg-uai-olive px-6 text-[11px] font-medium text-white sm:flex">
+          <span>Universal AI University • Karjat, Mumbai — Training & Placement Cell</span>
+          <span className="text-white/90">ConnectX Placement Portal (Admin)</span>
+        </div>
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-uai-border bg-white px-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="rounded-lg p-2 text-uai-navy hover:bg-uai-canvas lg:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="hidden items-center gap-2 sm:flex">
+              <span className="inline-block h-2 w-2 rounded-full bg-uai-green" />
+              <span className="text-xs font-medium text-uai-royal">Universal AI University</span>
+              <span className="text-slate-300">/</span>
+              <span className="text-sm font-semibold text-uai-navy">
+                {currentNavItem?.label ?? 'Dashboard'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <Badge variant={API_CONFIG.useMockApi ? 'info' : 'success'} className="hidden md:inline-flex">
+              {API_CONFIG.useMockApi ? 'Mock Service Mode' : 'Live API Mode'}
+            </Badge>
+
+            {/* RBAC Role Switcher (Demo convenience for testing role permissions) */}
+            {user && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-uai-border bg-uai-canvas px-2 py-1">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-uai-royal" />
+                <span className="hidden text-[11px] font-medium text-slate-600 sm:inline">Role:</span>
+                <select
+                  aria-label="Switch demo RBAC role"
+                  value={user.role}
+                  onChange={(e) => void switchDemoRole(e.target.value as AdminRole)}
+                  className="max-w-36 bg-transparent text-xs font-semibold text-uai-navy focus:outline-none cursor-pointer sm:max-w-none"
+                >
+                  {Object.values(ROLE_DEFINITIONS).map((def) => (
+                    <option key={def.role} value={def.role}>
+                      {def.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* User Pill */}
+            {user && (
+              <div className="flex items-center gap-2.5 border-l border-uai-border pl-3">
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-uai-navy text-xs font-bold text-white ring-2 ring-uai-green/40">
+                  {user.avatarInitials}
+                </div>
+                <div className="hidden text-left sm:block">
+                  <p className="text-xs font-semibold text-uai-navy leading-tight">{user.fullName}</p>
+                  <p className="text-[11px] text-slate-500 leading-tight">{getRoleLabel(user.role)}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  className="ml-1 rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                  title="Sign out"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8">
+          {user && user.role !== 'super_admin' && user.role !== 'placement_officer' && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-uai-border bg-uai-royal-tint/60 px-4 py-2.5 text-xs text-uai-navy">
+              <span>
+                Signed in with <strong>{getRoleLabel(user.role)}</strong> permissions — some Add/Create actions are restricted by RBAC.
+              </span>
+              <button
+                type="button"
+                onClick={() => void switchDemoRole('super_admin')}
+                className="rounded-lg bg-uai-royal px-3 py-1 font-semibold text-white hover:bg-uai-royal-hover cursor-pointer"
+              >
+                Switch to Super Admin (Full Access)
+              </button>
+            </div>
+          )}
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}

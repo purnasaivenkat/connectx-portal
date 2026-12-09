@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+:root {
+  --uai-navy: #123975;
+  --uai-navy-deep: #0D2A58;
+  --uai-navy-soft: #1B4B94;
+  --uai-royal: #1652A3;
+  --uai-royal-hover: #114184;
+  --uai-royal-tint: #EDF4FC;
+  --uai-olive: #526E23;
+  --uai-green: #73A82B;
+  --uai-green-dark: #3D5914;
+  --uai-green-tint: #EFF6E4;
+  --uai-canvas: #FFFFFF;
+  --uai-surface: #FFFFFF;
+  --uai-border: #DCE4EF;
+}
+
+@theme {
+  --color-uai-navy: #123975;
+  --color-uai-navy-deep: #0D2A58;
+  --color-uai-navy-soft: #1B4B94;
+  --color-uai-royal: #1652A3;
+  --color-uai-royal-hover: #114184;
+  --color-uai-royal-tint: #EDF4FC;
+  --color-uai-olive: #526E23;
+  --color-uai-green: #73A82B;
+  --color-uai-green-dark: #3D5914;
+  --color-uai-green-tint: #EFF6E4;
+  --color-uai-canvas: #FFFFFF;
+  --color-uai-surface: #FFFFFF;
+  --color-uai-border: #DCE4EF;
+}
+
+@layer base {
+  body {
+    background-color: #FFFFFF;
+    color: var(--uai-navy);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+}
+
+/* Custom subtle scrollbars for tables and sidebars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c5d1e0;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9fb1c7;
+}

@@ -1,0 +1,153 @@
+import type { Company, CompanyStatus, CompanyTier, PlacementDrive } from '@/types';
+import { generateId, mockStore, simulateLatency } from '@/mocks/store';
+import { API_CONFIG, apiRequest } from './apiClient';
+
+export const companiesService = {
+  async list(search = '', tier: CompanyTier | 'ALL' = 'ALL'): Promise<Company[]> {
+    if (!API_CONFIG.useMockApi) {
+      const params = new URLSearchParams();
+      if (search) params.set('search', search);
+      if (tier !== 'ALL') params.set('tier', tier);
+      return apiRequest<Company[]>(`/companies?${params.toString()}`);
+    }
+
+    const q = search.trim().toLowerCase();
+    const filtered = mockStore.companies.filter((c) => {
+      const matchesQ =
+        !q ||
+        c.name.toLowerCase().includes(q) ||
+        c.industry.toLowerCase().includes(q) ||
+        c.hrContactName.toLowerCase().includes(q);
+      const matchesTier = tier === 'ALL' || c.tier === tier;
+      return matchesQ && matchesTier;
+    });
+    return simulateLatency(filtered);
+  },
+
+  async create(payload: Omit<Company, 'id' | 'createdAt' | 'totalDrivesCount' | 'totalHiresCount'>): Promise<Company> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<Company>('/companies', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
+
+    const created: Company = {
+      ...payload,
+      id: generateId('comp'),
+      totalDrivesCount: 0,
+      totalHiresCount: 0,
+      createdAt: new Date().toISOString(),
+    };
+    mockStore.companies.unshift(created);
+    mockStore.auditLogs.unshift({
+      id: generateId('aud'),
+      actorName: 'Admin',
+      actorRole: 'admin',
+      action: 'Added partner company',
+      targetResource: created.name,
+      timestamp: new Date().toISOString(),
+    });
+    return simulateLatency(created);
+  },
+
+  async updateStatus(id: string, status: CompanyStatus, mouSigned?: boolean): Promise<Company> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<Company>(`/companies/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, mouSigned }),
+      });
+    }
+
+    const company = mockStore.companies.find((c) => c.id === id);
+    if (!company) throw new Error('Company not found');
+    company.status = status;
+    if (typeof mouSigned === 'boolean') company.mouSigned = mouSigned;
+    return simulateLatency(company);
+  },
+
+  async remove(id: string): Promise<void> {
+    if (!API_CONFIG.useMockApi) {
+      await apiRequest(`/companies/${id}`, { method: 'DELETE' });
+      return;
+    }
+    mockStore.companies = mockStore.companies.filter((c) => c.id !== id);
+  },
+};
+
+export const drivesService = {
+  async list(): Promise<PlacementDrive[]> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<PlacementDrive[]>('/drives');
+    }
+    return simulateLatency(mockStore.drives);
+  },
+
+  async create(
+    payload: Omit<PlacementDrive, 'id' | 'createdAt' | 'applicantsCount' | 'shortlistedCount' | 'selectedCount'>
+  ): Promise<PlacementDrive> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<PlacementDrive>('/drives', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
+
+    const created: PlacementDrive = {
+      ...payload,
+      id: generateId('drv'),
+      applicantsCount: 0,
+      shortlistedCount: 0,
+      selectedCount: 0,
+      createdAt: new Date().toISOString(),
+    };
+    mockStore.drives.unshift(created);
+    const company = mockStore.companies.find((c) => c.id === payload.companyId);
+    if (company) company.totalDrivesCount += 1;
+    mockStore.auditLogs.unshift({
+      id: generateId('aud'),
+      actorName: payload.createdBy,
+      actorRole: 'admin',
+      action: 'Created placement drive',
+      targetResource: `${created.companyName} — ${created.title}`,
+      timestamp: new Date().toISOString(),
+    });
+    return simulateLatency(created);
+  },
+
+  async updateStatus(id: string, status: PlacementDrive['status']): Promise<PlacementDrive> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<PlacementDrive>(`/drives/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+    }
+
+    const drive = mockStore.drives.find((d) => d.id === id);
+    if (!drive) throw new Error('Drive not found');
+    drive.status = status;
+    return simulateLatency(drive);
+  },
+
+  async update(id: string, patch: Partial<PlacementDrive>): Promise<PlacementDrive> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<PlacementDrive>(`/drives/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+    }
+
+    const drive = mockStore.drives.find((d) => d.id === id);
+    if (!drive) throw new Error('Drive not found');
+    Object.assign(drive, patch);
+    return simulateLatency(drive);
+  },
+
+  async remove(id: string): Promise<void> {
+    if (!API_CONFIG.useMockApi) {
+      await apiRequest(`/drives/${id}`, { method: 'DELETE' });
+      return;
+    }
+    mockStore.drives = mockStore.drives.filter((d) => d.id !== id);
+  },
+};
