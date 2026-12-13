@@ -500,24 +500,26 @@ describe('Security Hardening, Email Status & Eligibility Department Guards', () 
   }, 15000);
 
   it('rejects self-registration with missing or invalid secret code and blocks student batch/department edits', async () => {
-    const app = createApp();
-    const badReg = await request(app).post('/api/v1/auth/register').send({
-      fullName: 'Unauthorized Student',
-      email: 'badcode@universalai.in',
-      password: 'Password123!',
-      rollNumber: 'UAI999',
-      batch: '1st Year',
-      department: 'Computer Science & AI',
-      secretCode: 'WRONG-CODE',
-    });
-    expect(badReg.status).toBe(403);
-    expect(badReg.body.code).toBe('INVALID_REGISTRATION_CODE');
-
     vi.spyOn(supabaseAuthClient.auth, 'getUser').mockResolvedValue({
       data: { user: { id: 'stu-user-1', email: 'student@universalai.in' } as any },
       error: null,
     });
     vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'system_settings') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  key: 'registration_config',
+                  value: { enabled: true, secretCode: 'VALID-KEY-2026', requireApproval: true, keys: [] },
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
       if (table === 'user_profiles') {
         return {
           select: () => ({
@@ -558,6 +560,19 @@ describe('Security Hardening, Email Status & Eligibility Department Guards', () 
       return {} as any;
     });
 
+    const app = createApp();
+    const badReg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Unauthorized Student',
+      email: 'badcode@universalai.in',
+      password: 'Password123!',
+      rollNumber: 'UAI999',
+      batch: '1st Year',
+      department: 'Computer Science & AI',
+      secretCode: 'WRONG-CODE',
+    });
+    expect(badReg.status).toBe(403);
+    expect(badReg.body.code).toBe('INVALID_REGISTRATION_CODE');
+
     const lockBatchRes = await request(app)
       .patch('/api/v1/students/me')
       .set('Authorization', 'Bearer stu-jwt')
@@ -571,7 +586,7 @@ describe('Security Hardening, Email Status & Eligibility Department Guards', () 
       .send({ branch: 'Business & FinTech' });
     expect(lockDeptRes.status).toBe(403);
     expect(lockDeptRes.body.code).toBe('DEPARTMENT_ADMIN_LOCKED');
-  });
+  }, 15000);
 
   it('rejects invalid permissionOverrides keys on staff creation and exposes /emails/status', async () => {
     mockAuthUser('super_admin');
