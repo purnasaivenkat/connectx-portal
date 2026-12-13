@@ -24,6 +24,7 @@ export const API_ENDPOINTS = {
     list: 'GET /api/v1/drives',
     create: 'POST /api/v1/drives',
     update: 'PATCH /api/v1/drives/:id',
+    updateStages: 'PUT /api/v1/drives/:id/stages',
     checkEligibility: 'POST /api/v1/drives/:id/check-eligibility',
   },
   applications: {
@@ -32,7 +33,9 @@ export const API_ENDPOINTS = {
   },
   recruitment: {
     pipeline: 'GET /api/v1/recruitment/pipeline',
+    addCandidate: 'POST /api/v1/recruitment/pipeline',
     advanceStage: 'PATCH /api/v1/recruitment/pipeline/:id/stage',
+    stageHistory: 'GET /api/v1/recruitment/pipeline/:id/history',
   },
   hackathons: {
     list: 'GET /api/v1/hackathons',
@@ -51,6 +54,12 @@ export const API_ENDPOINTS = {
   },
   emails: {
     templates: 'GET /api/v1/emails/templates',
+    createTemplate: 'POST /api/v1/emails/templates',
+    rules: 'GET /api/v1/emails/rules',
+    updateRule: 'PATCH /api/v1/emails/rules/:id',
+    trigger: 'POST /api/v1/emails/trigger',
+    logs: 'GET /api/v1/emails/logs',
+    approveLog: 'PATCH /api/v1/emails/logs/:id/approve',
     campaigns: 'GET /api/v1/emails/campaigns',
     sendCampaign: 'POST /api/v1/emails/campaigns',
   },

@@ -90,7 +90,7 @@ export interface PlacementDrive {
   applicationDeadline: string;
   driveDate: string;
   eligibility: EligibilityCriteria;
-  rounds: string[];
+  recruitmentStages: RecruitmentStage[];
   applicantsCount: number;
   shortlistedCount: number;
   selectedCount: number;
@@ -132,17 +132,66 @@ export interface Application {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Recruitment & Selection Pipeline (`recruitment_stages` & `offers`)
+// 5. Dynamic Recruitment & Selection Pipeline (`recruitment_stages` & `candidate_stage_history`)
 // ---------------------------------------------------------------------------
-export type RecruitmentStage =
-  | 'shortlisted'
+export type RecruitmentStageType =
+  | 'resume_shortlisting'
   | 'online_assessment'
-  | 'technical_round_1'
-  | 'technical_round_2'
-  | 'hr_round'
-  | 'offered'
+  | 'aptitude_test'
+  | 'coding_assessment'
+  | 'technical_interview'
+  | 'technical_interview_1'
+  | 'technical_interview_2'
+  | 'technical_interview_3'
+  | 'managerial_interview'
+  | 'hr_interview'
+  | 'group_discussion'
+  | 'assignment'
+  | 'final_selection'
+  | 'offer_released'
+  | 'custom';
+
+export interface RecruitmentStage {
+  stageId: string;
+  driveId: string;
+  stageName: string;
+  stageOrder: number;
+  stageType: RecruitmentStageType;
+  isActive: boolean;
+}
+
+export type CandidateStageStatus =
+  | 'pending'
+  | 'scheduled'
+  | 'in_progress'
+  | 'passed'
+  | 'failed'
+  | 'on_hold'
+  | 'selected'
+  | 'rejected'
+  | 'offer_released'
   | 'offer_accepted'
-  | 'rejected';
+  | 'offer_declined';
+
+export type OverallSelectionStatus =
+  | 'active'
+  | 'on_hold'
+  | 'selected'
+  | 'rejected'
+  | 'offer_released'
+  | 'offer_accepted'
+  | 'offer_declined';
+
+export interface CandidateStageHistory {
+  historyId: string;
+  applicationId: string;
+  stageId: string;
+  stageName: string;
+  status: CandidateStageStatus;
+  feedback?: string;
+  score?: number;
+  updatedAt: string;
+}
 
 export interface CandidatePipelineItem {
   id: string;
@@ -154,11 +203,15 @@ export interface CandidatePipelineItem {
   studentName: string;
   studentRollNumber: string;
   studentBatch: BatchCohort;
-  stage: RecruitmentStage;
+  currentStageId: string;
+  currentStageName: string;
+  stageStatus: CandidateStageStatus;
+  overallStatus: OverallSelectionStatus;
   score?: number;
   interviewerNotes?: string;
   offerCtcLpa?: number;
   offerReleasedAt?: string;
+  stageHistory: CandidateStageHistory[];
   updatedAt: string;
 }
 
@@ -241,18 +294,71 @@ export interface RagChatMessage {
 }
 
 // ---------------------------------------------------------------------------
-// 9. Email Automation (`email_templates`, `email_campaigns`, `email_logs`)
+// 9. Email Automation (`email_templates`, `email_automation_rules`, `email_campaigns`, `email_logs`)
 // ---------------------------------------------------------------------------
 export type EmailCampaignStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed';
+
+export type EmailTriggerEvent =
+  | 'application_submitted'
+  | 'eligibility_evaluated'
+  | 'shortlisted'
+  | 'round_scheduled'
+  | 'round_passed'
+  | 'round_on_hold'
+  | 'round_failed'
+  | 'interview_scheduled'
+  | 'selected'
+  | 'offer_released'
+  | 'offer_accepted'
+  | 'offer_declined';
+
+export type EmailLogStatus = 'queued' | 'sent' | 'failed' | 'skipped_rule_disabled';
 
 export interface EmailTemplate {
   id: string;
   name: string;
   subject: string;
-  category: 'drive_announcement' | 'shortlist_alert' | 'interview_invite' | 'offer_congrats' | 'reminder';
+  category:
+    | 'drive_announcement'
+    | 'application_receipt'
+    | 'shortlist_alert'
+    | 'interview_invite'
+    | 'round_update'
+    | 'offer_congrats'
+    | 'rejection_notice'
+    | 'reminder';
+  triggerEvent?: EmailTriggerEvent;
+  bodyTemplate: string;
   bodyPreview: string;
   variables: string[];
   updatedAt: string;
+}
+
+export interface EmailAutomationRule {
+  id: string;
+  triggerEvent: EmailTriggerEvent;
+  label: string;
+  description: string;
+  templateId: string;
+  enabled: boolean;
+  requireApproval: boolean;
+  updatedAt: string;
+}
+
+export interface EmailLogEntry {
+  id: string;
+  triggerEvent: EmailTriggerEvent;
+  templateId: string;
+  recipientEmail: string;
+  recipientName: string;
+  companyName: string;
+  driveTitle: string;
+  roundName?: string;
+  subject: string;
+  bodyRendered: string;
+  status: EmailLogStatus;
+  providerMessageId?: string;
+  createdAt: string;
 }
 
 export interface EmailCampaign {

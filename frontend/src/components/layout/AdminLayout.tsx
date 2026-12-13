@@ -1,6 +1,7 @@
 import { useState, type ComponentType } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowLeftRight,
   BarChart3,
   BookOpen,
   Bot,
@@ -86,6 +87,7 @@ export function AdminLayout() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
 
   const currentNavItem = NAV_GROUPS.flatMap((g) => g.items).find((i) =>
     location.pathname.startsWith(i.to)
@@ -249,6 +251,18 @@ export function AdminLayout() {
           </div>
 
           <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                void switchDemoRole('student').then(() => navigate('/'));
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-uai-royal/40 bg-white px-2.5 py-1 text-xs font-semibold text-uai-royal hover:bg-uai-royal-tint cursor-pointer"
+              title="Switch to Student Portal view"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Student Portal</span>
+            </button>
+
             <Badge variant={API_CONFIG.useMockApi ? 'info' : 'success'} className="hidden md:inline-flex">
               {API_CONFIG.useMockApi ? 'Mock Service Mode' : 'Live API Mode'}
             </Badge>

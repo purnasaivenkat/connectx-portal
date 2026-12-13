@@ -1,14 +1,13 @@
 import { useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowRight, Lock, Mail, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowRight, GraduationCap, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import { API_CONFIG } from '@/services/api';
 import { Button, Card } from '@/components/ui';
 
 const QUICK_ACCOUNTS = [
-  { label: 'Super Admin (TPO)', email: 'tpo.head@universalai.in', roleBadge: 'Full Access' },
-  { label: 'Placement Officer', email: 'placement.officer@universalai.in', roleBadge: 'Operations' },
-  { label: 'Coordinator', email: 'coordinator@universalai.in', roleBadge: 'Drives & Interviews' },
-  { label: 'Faculty Viewer', email: 'faculty.viewer@universalai.in', roleBadge: 'Read-Only' },
+  { label: 'Super Admin (TPO)', email: 'tpo.head@universalai.in', roleBadge: 'Admin • Full Access' },
+  { label: 'Placement Officer', email: 'placement.officer@universalai.in', roleBadge: 'Admin • Operations' },
+  { label: 'Coordinator', email: 'coordinator@universalai.in', roleBadge: 'Admin • Drives' },
+  { label: 'Faculty Viewer', email: 'faculty.viewer@universalai.in', roleBadge: 'Admin • Read-Only' },
 ];
 
 export function LoginPage() {
@@ -37,16 +36,16 @@ export function LoginPage() {
         <div className="text-center">
           <div className="relative mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-uai-navy text-lg font-bold text-white shadow-sm">
             CX
-            <span className="absolute -right-1 -bottom-1 h-3.5 w-3.5 rounded-full border-2 border-uai-canvas bg-uai-green" />
+            <span className="absolute -right-1 -bottom-1 h-3.5 w-3.5 rounded-full border-2 border-white bg-uai-green" />
           </div>
           <p className="mt-3 text-xs font-semibold uppercase tracking-wider text-uai-royal">
             Universal AI University
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-uai-navy">
-            ConnectX Admin Portal
+            ConnectX Placement Portal
           </h1>
           <p className="mt-1.5 text-sm text-slate-600">
-            Placement Cell Operations & Role-Based Access
+            Unified Student &amp; Admin Portal Authentication
           </p>
         </div>
 
@@ -91,7 +90,7 @@ export function LoginPage() {
             </div>
 
             <Button type="submit" disabled={submitting} className="w-full">
-              {submitting ? 'Verifying RBAC Session...' : 'Sign In to Admin Portal'}
+              {submitting ? 'Verifying RBAC Session...' : 'Sign In to ConnectX Portal'}
               <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
@@ -99,7 +98,7 @@ export function LoginPage() {
           <div className="mt-6 border-t border-slate-100 pt-5">
             <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-uai-navy">
               <ShieldCheck className="h-4 w-4 text-uai-green" />
-              Quick Role Fill (Shared Auth Mock)
+              Admin Portal Quick Fill
             </div>
             <div className="grid grid-cols-2 gap-2">
               {QUICK_ACCOUNTS.map((acc) => (
@@ -118,6 +117,11 @@ export function LoginPage() {
                 </button>
               ))}
             </div>
+
+            <div className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-uai-navy">
+              <GraduationCap className="h-4 w-4 text-uai-royal" />
+              Student Portal Quick Fill
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -125,18 +129,13 @@ export function LoginPage() {
                 setPassword('Password123!');
                 setError(null);
               }}
-              className="mt-2 w-full rounded-lg border border-dashed border-amber-300 bg-amber-50/70 px-3 py-1.5 text-center text-[11px] font-medium text-amber-800 hover:bg-amber-100/70 cursor-pointer"
+              className="mt-1.5 flex w-full items-center justify-between rounded-lg border border-uai-green/45 bg-uai-green-tint px-3 py-2 text-left text-xs font-semibold text-uai-green-dark transition hover:bg-uai-green-tint/80 cursor-pointer"
             >
-              Test RBAC Guard: Fill Student Account (Blocked from Admin Portal)
+              <span>Student Portal Account (student@universalai.in)</span>
+              <span className="text-[10px] font-medium">Student View →</span>
             </button>
           </div>
         </Card>
-
-        <p className="mt-5 text-center text-xs text-slate-500">
-          Are you a student? Use the independent{' '}
-          <span className="font-semibold text-uai-royal">ConnectX Student Portal</span> (
-          {API_CONFIG.studentPortalUrl}).
-        </p>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { AdminRole, AuthSession, AuthUser, LoginCredentials, Permission } from '@/types';
+import type { AuthSession, AuthUser, LoginCredentials, Permission, UserRole } from '@/types';
 import { hasPermission } from '@/rbac/permissions';
 import { authService } from '@/services/api';
 
@@ -9,7 +9,7 @@ interface AuthContextValue {
   isLoading: boolean;
   login: (credentials: LoginCredentials) => Promise<void>;
   logout: () => Promise<void>;
-  switchDemoRole: (role: AdminRole) => Promise<void>;
+  switchDemoRole: (role: UserRole) => Promise<void>;
   can: (permission: Permission) => boolean;
 }
 
@@ -44,7 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null);
   }, []);
 
-  const switchDemoRole = useCallback(async (role: AdminRole) => {
+  const switchDemoRole = useCallback(async (role: UserRole) => {
     const nextSession = await authService.switchDemoAdminRole(role);
     setSession(nextSession);
   }, []);

@@ -1,5 +1,4 @@
-import type { AdminRole, AuthSession, AuthUser, LoginCredentials } from '@/types';
-import { isAdminRole } from '@/rbac/permissions';
+import type { AuthSession, AuthUser, LoginCredentials, UserRole } from '@/types';
 import { mockStore, simulateLatency } from '@/mocks/store';
 import {
   API_CONFIG,
@@ -11,7 +10,7 @@ import {
 
 /**
  * Shared Authentication Service (Unified Supabase Auth + Express Authorization).
- * Rejects `student` role logins in the Admin Portal and directs them to the Student Portal.
+ * Routes `student` role to Student Portal and Admin roles to Admin Portal.
  */
 export const authService = {
   async login(credentials: LoginCredentials): Promise<AuthSession> {
@@ -20,13 +19,6 @@ export const authService = {
         method: 'POST',
         body: JSON.stringify(credentials),
       });
-      if (!isAdminRole(session.user.role)) {
-        throw new ApiClientError(
-          'Student accounts must sign in through the ConnectX Student Portal.',
-          403,
-          'STUDENT_ROLE_NOT_ALLOWED'
-        );
-      }
       setStoredSession(session);
       return session;
     }
@@ -39,14 +31,6 @@ export const authService = {
       throw new ApiClientError('Invalid email or password.', 401, 'INVALID_CREDENTIALS');
     }
 
-    if (!isAdminRole(found.role)) {
-      throw new ApiClientError(
-        `Access restricted: "${found.email}" has role "student". Please use the ConnectX Student Portal (${API_CONFIG.studentPortalUrl}).`,
-        403,
-        'STUDENT_ROLE_NOT_ALLOWED'
-      );
-    }
-
     const { password: _, ...safeUser } = found;
     const session: AuthSession = {
       accessToken: `mock-jwt-${found.id}-${Date.now()}`,
@@ -55,10 +39,10 @@ export const authService = {
     };
 
     setStoredSession(session);
-    return simulateLatency(session, 240);
+    return simulateLatency(session, 200);
   },
 
-  async switchDemoAdminRole(role: AdminRole): Promise<AuthSession> {
+  async switchDemoAdminRole(role: UserRole): Promise<AuthSession> {
     const target = mockStore.users.find((u) => u.role === role);
     if (!target) {
       throw new ApiClientError('Role account not found.', 404, 'ROLE_NOT_FOUND');
@@ -70,7 +54,7 @@ export const authService = {
       user: { ...safeUser, lastLoginAt: new Date().toISOString() },
     };
     setStoredSession(session);
-    return simulateLatency(session, 120);
+    return simulateLatency(session, 100);
   },
 
   async getCurrentSession(): Promise<AuthSession | null> {
@@ -80,10 +64,6 @@ export const authService = {
     if (!API_CONFIG.useMockApi) {
       try {
         const user = await apiRequest<AuthUser>('/auth/me');
-        if (!isAdminRole(user.role)) {
-          setStoredSession(null);
-          return null;
-        }
         return { ...existing, user };
       } catch {
         setStoredSession(null);

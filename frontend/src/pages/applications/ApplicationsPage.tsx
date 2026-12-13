@@ -80,7 +80,8 @@ export function ApplicationsPage() {
       studentRollNumber: form.studentRollNumber.trim(),
       studentBatch: form.studentBatch,
       studentCgpa: form.studentCgpa,
-      currentRound: selectedDrive?.rounds[0] ?? 'Eligibility Screening',
+      currentRound:
+        selectedDrive?.recruitmentStages.find((s) => s.isActive)?.stageName ?? 'Eligibility Screening',
       eligibilityPassed,
       eligibilityFailReason,
     });

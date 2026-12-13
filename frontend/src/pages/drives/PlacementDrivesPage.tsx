@@ -8,11 +8,14 @@ import {
   type DriveStatus,
   type DriveType,
   type PlacementDrive,
+  type RecruitmentStage,
 } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { companiesService, drivesService } from '@/services/api';
 import { formatDate } from '@/utils/formatters';
+import { buildDefaultStages } from '@/utils/recruitmentStages';
 import { Badge, Button, Card, EmptyState, Modal, PageHeader } from '@/components/ui';
+import { RecruitmentStagesEditor } from '@/components/recruitment/RecruitmentStagesEditor';
 
 export function PlacementDrivesPage() {
   const { user, can } = useAuth();
@@ -44,7 +47,7 @@ export function PlacementDrivesPage() {
     minTwelfthPercent: 75,
     allowedBatches: ['2023-2027'] as BatchCohort[],
     allowAlreadyPlaced: false,
-    roundsText: 'Online Assessment, Technical Round 1, HR Interview',
+    recruitmentStages: buildDefaultStages('draft'),
     description: '',
   });
 
@@ -91,7 +94,7 @@ export function PlacementDrivesPage() {
       minTwelfthPercent: 75,
       allowedBatches: ['2023-2027'],
       allowAlreadyPlaced: false,
-      roundsText: 'Online Assessment, Technical Round 1, HR Interview',
+      recruitmentStages: buildDefaultStages('draft'),
       description: '',
     });
     setModalOpen(true);
@@ -120,7 +123,7 @@ export function PlacementDrivesPage() {
       minTwelfthPercent: drive.eligibility.minTwelfthPercent ?? 75,
       allowedBatches: drive.eligibility.allowedBatches,
       allowAlreadyPlaced: drive.eligibility.allowAlreadyPlaced,
-      roundsText: drive.rounds.join(', '),
+      recruitmentStages: structuredClone(drive.recruitmentStages),
       description: drive.description,
     });
     setModalOpen(true);
@@ -147,11 +150,6 @@ export function PlacementDrivesPage() {
       allowAlreadyPlaced: form.allowAlreadyPlaced,
     };
 
-    const roundsArray = form.roundsText
-      .split(',')
-      .map((r) => r.trim())
-      .filter(Boolean);
-
     if (editingDriveId) {
       const updated = await drivesService.update(editingDriveId, {
         title: form.title,
@@ -165,7 +163,7 @@ export function PlacementDrivesPage() {
         applicationDeadline: form.applicationDeadline,
         driveDate: form.driveDate,
         eligibility: eligibilityPayload,
-        rounds: roundsArray,
+        recruitmentStages: form.recruitmentStages,
         description: form.description,
       });
       setDrives((prev) => prev.map((d) => (d.id === editingDriveId ? updated : d)));
@@ -211,7 +209,7 @@ export function PlacementDrivesPage() {
       applicationDeadline: form.applicationDeadline,
       driveDate: form.driveDate,
       eligibility: eligibilityPayload,
-      rounds: roundsArray,
+      recruitmentStages: form.recruitmentStages,
       description: form.description,
       createdBy: user?.fullName ?? 'Admin',
     });
@@ -408,9 +406,27 @@ export function PlacementDrivesPage() {
               </div>
 
               <div className="mt-4 border-t border-slate-100 pt-3">
-                <p className="text-[11px] font-medium text-slate-500">
-                  Selection Rounds: <span className="text-slate-700">{drive.rounds.join('  →  ')}</span>
+                <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
+                  Configured Recruitment Pipeline ({drive.recruitmentStages.filter((s) => s.isActive).length} active rounds):
                 </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {drive.recruitmentStages
+                    .slice()
+                    .sort((a, b) => a.stageOrder - b.stageOrder)
+                    .map((stg, idx) => (
+                      <span
+                        key={stg.stageId}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                          stg.isActive
+                            ? 'border-uai-border bg-uai-royal-tint/40 text-uai-navy'
+                            : 'border-dashed border-slate-300 text-slate-400 line-through'
+                        }`}
+                      >
+                        <span className="font-bold text-uai-royal">{idx + 1}.</span>
+                        {stg.stageName}
+                      </span>
+                    ))}
+                </div>
               </div>
             </Card>
           ))
@@ -675,14 +691,13 @@ export function PlacementDrivesPage() {
             Allow already-placed students to apply (Dream / Upgrade policy)
           </label>
 
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Rounds (comma-separated)</label>
-            <input
-              value={form.roundsText}
-              onChange={(e) => setForm({ ...form, roundsText: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
+          <RecruitmentStagesEditor
+            driveId={editingDriveId ?? 'draft'}
+            stages={form.recruitmentStages}
+            onChange={(nextStages: RecruitmentStage[]) =>
+              setForm((prev) => ({ ...prev, recruitmentStages: nextStages }))
+            }
+          />
 
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Job Description Summary</label>

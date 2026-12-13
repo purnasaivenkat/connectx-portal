@@ -1,5 +1,6 @@
-import type { Company, CompanyStatus, CompanyTier, PlacementDrive } from '@/types';
+import type { Company, CompanyStatus, CompanyTier, PlacementDrive, RecruitmentStage } from '@/types';
 import { generateId, mockStore, simulateLatency } from '@/mocks/store';
+import { normalizeStages } from '@/utils/recruitmentStages';
 import { API_CONFIG, apiRequest } from './apiClient';
 
 export const companiesService = {
@@ -75,6 +76,31 @@ export const companiesService = {
   },
 };
 
+function syncPipelineWithDriveStages(driveId: string, stages: RecruitmentStage[]) {
+  const activeStages = stages.filter((s) => s.isActive).sort((a, b) => a.stageOrder - b.stageOrder);
+  const fallbackStage = activeStages[0] ?? stages[0];
+
+  for (const item of mockStore.pipeline) {
+    if (item.driveId !== driveId) continue;
+    const matched = stages.find((s) => s.stageId === item.currentStageId);
+    if (matched) {
+      item.currentStageName = matched.stageName;
+    } else if (fallbackStage) {
+      item.currentStageId = fallbackStage.stageId;
+      item.currentStageName = fallbackStage.stageName;
+      item.stageHistory.push({
+        historyId: generateId('hist'),
+        applicationId: item.applicationId,
+        stageId: fallbackStage.stageId,
+        stageName: fallbackStage.stageName,
+        status: item.stageStatus,
+        feedback: 'Reassigned automatically after drive round configuration update.',
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  }
+}
+
 export const drivesService = {
   async list(): Promise<PlacementDrive[]> {
     if (!API_CONFIG.useMockApi) {
@@ -93,9 +119,11 @@ export const drivesService = {
       });
     }
 
+    const driveId = generateId('drv');
     const created: PlacementDrive = {
       ...payload,
-      id: generateId('drv'),
+      id: driveId,
+      recruitmentStages: normalizeStages(driveId, payload.recruitmentStages),
       applicantsCount: 0,
       shortlistedCount: 0,
       selectedCount: 0,
@@ -109,7 +137,7 @@ export const drivesService = {
       actorName: payload.createdBy,
       actorRole: 'admin',
       action: 'Created placement drive',
-      targetResource: `${created.companyName} — ${created.title}`,
+      targetResource: `${created.companyName} — ${created.title} (${created.recruitmentStages.length} rounds)`,
       timestamp: new Date().toISOString(),
     });
     return simulateLatency(created);
@@ -139,7 +167,37 @@ export const drivesService = {
 
     const drive = mockStore.drives.find((d) => d.id === id);
     if (!drive) throw new Error('Drive not found');
-    Object.assign(drive, patch);
+    const nextPatch = { ...patch };
+    if (nextPatch.recruitmentStages) {
+      nextPatch.recruitmentStages = normalizeStages(id, nextPatch.recruitmentStages);
+    }
+    Object.assign(drive, nextPatch);
+    if (nextPatch.recruitmentStages) {
+      syncPipelineWithDriveStages(id, drive.recruitmentStages);
+    }
+    return simulateLatency(drive);
+  },
+
+  async updateStages(id: string, stages: RecruitmentStage[]): Promise<PlacementDrive> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<PlacementDrive>(`/drives/${id}/stages`, {
+        method: 'PUT',
+        body: JSON.stringify({ recruitmentStages: stages }),
+      });
+    }
+
+    const drive = mockStore.drives.find((d) => d.id === id);
+    if (!drive) throw new Error('Drive not found');
+    drive.recruitmentStages = normalizeStages(id, stages);
+    syncPipelineWithDriveStages(id, drive.recruitmentStages);
+    mockStore.auditLogs.unshift({
+      id: generateId('aud'),
+      actorName: 'Admin',
+      actorRole: 'admin',
+      action: 'Updated recruitment rounds',
+      targetResource: `${drive.companyName} — ${drive.title} (${drive.recruitmentStages.length} rounds)`,
+      timestamp: new Date().toISOString(),
+    });
     return simulateLatency(drive);
   },
 

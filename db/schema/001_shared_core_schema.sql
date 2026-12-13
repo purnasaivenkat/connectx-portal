@@ -93,10 +93,20 @@ CREATE TABLE IF NOT EXISTS public.placement_drives (
   max_backlogs INT NOT NULL DEFAULT 0,
   allowed_batches TEXT[] NOT NULL DEFAULT '{}',
   allow_already_placed BOOLEAN NOT NULL DEFAULT FALSE,
-  rounds TEXT[] NOT NULL DEFAULT '{}',
   description TEXT NOT NULL DEFAULT '',
   created_by UUID REFERENCES public.user_profiles(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 4b. Dynamic Company-Specific Recruitment Stages
+CREATE TABLE IF NOT EXISTS public.recruitment_stages (
+  stage_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  drive_id UUID NOT NULL REFERENCES public.placement_drives(id) ON DELETE CASCADE,
+  stage_name TEXT NOT NULL,
+  stage_order INT NOT NULL,
+  stage_type TEXT NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (drive_id, stage_order)
 );
 
 -- 5. Applications
@@ -118,26 +128,42 @@ CREATE TABLE IF NOT EXISTS public.applications (
   UNIQUE (drive_id, student_id)
 );
 
--- 6. Recruitment & Selection Pipeline
-CREATE TYPE recruitment_stage AS ENUM (
-  'shortlisted',
-  'online_assessment',
-  'technical_round_1',
-  'technical_round_2',
-  'hr_round',
-  'offered',
+-- 6. Dynamic Recruitment & Selection Pipeline + Stage History
+CREATE TYPE candidate_stage_status AS ENUM (
+  'pending',
+  'scheduled',
+  'in_progress',
+  'passed',
+  'failed',
+  'on_hold',
+  'selected',
+  'rejected',
+  'offer_released',
   'offer_accepted',
-  'rejected'
+  'offer_declined'
 );
 
 CREATE TABLE IF NOT EXISTS public.recruitment_pipeline (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   application_id UUID UNIQUE NOT NULL REFERENCES public.applications(id) ON DELETE CASCADE,
-  stage recruitment_stage NOT NULL DEFAULT 'shortlisted',
+  current_stage_id UUID NOT NULL REFERENCES public.recruitment_stages(stage_id),
+  stage_status candidate_stage_status NOT NULL DEFAULT 'pending',
+  overall_status TEXT NOT NULL DEFAULT 'active',
   score INT CHECK (score >= 0 AND score <= 100),
   interviewer_notes TEXT,
   offer_ctc_lpa NUMERIC(6, 2),
   offer_released_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.candidate_stage_history (
+  history_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  application_id UUID NOT NULL REFERENCES public.applications(id) ON DELETE CASCADE,
+  stage_id UUID NOT NULL REFERENCES public.recruitment_stages(stage_id) ON DELETE CASCADE,
+  stage_name TEXT NOT NULL,
+  status candidate_stage_status NOT NULL,
+  feedback TEXT,
+  score INT CHECK (score >= 0 AND score <= 100),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -191,8 +217,21 @@ CREATE TABLE IF NOT EXISTS public.email_templates (
   name TEXT NOT NULL,
   subject TEXT NOT NULL,
   category TEXT NOT NULL,
+  trigger_event TEXT,
+  body_template TEXT NOT NULL,
   body_preview TEXT NOT NULL,
   variables TEXT[] NOT NULL DEFAULT '{}',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.email_automation_rules (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  trigger_event TEXT UNIQUE NOT NULL,
+  label TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  template_id UUID REFERENCES public.email_templates(id) ON DELETE SET NULL,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  require_approval BOOLEAN NOT NULL DEFAULT FALSE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -208,6 +247,22 @@ CREATE TABLE IF NOT EXISTS public.email_campaigns (
   scheduled_at TIMESTAMPTZ,
   sent_at TIMESTAMPTZ,
   created_by UUID REFERENCES public.user_profiles(id)
+);
+
+CREATE TABLE IF NOT EXISTS public.email_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  trigger_event TEXT NOT NULL,
+  template_id UUID REFERENCES public.email_templates(id) ON DELETE SET NULL,
+  recipient_email TEXT NOT NULL,
+  recipient_name TEXT NOT NULL,
+  company_name TEXT NOT NULL,
+  drive_title TEXT NOT NULL,
+  round_name TEXT,
+  subject TEXT NOT NULL,
+  body_rendered TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('queued', 'sent', 'failed', 'skipped_rule_disabled')),
+  provider_message_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- 10. Calendar & Interview Scheduling

@@ -16,20 +16,25 @@ import { EmailAutomationPage } from '@/pages/emails/EmailAutomationPage';
 import { CalendarSchedulingPage } from '@/pages/calendar/CalendarSchedulingPage';
 import { AnalyticsReportsPage } from '@/pages/analytics/AnalyticsReportsPage';
 import { SettingsPage } from '@/pages/settings/SettingsPage';
+import { StudentPortalApp } from '@/student/StudentPortalApp';
 
-function AdminRoutes() {
+function PortalRoutes() {
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-uai-canvas text-sm text-uai-navy">
-        Restoring ConnectX Admin session...
+        Restoring ConnectX Portal session...
       </div>
     );
   }
 
   if (!user) {
     return <LoginPage />;
+  }
+
+  if (user.role === 'student') {
+    return <StudentPortalApp />;
   }
 
   return (
@@ -150,7 +155,7 @@ export function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <AdminRoutes />
+        <PortalRoutes />
       </AuthProvider>
     </BrowserRouter>
   );

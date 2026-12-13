@@ -3,8 +3,11 @@ import {
   type AnalyticsOverview,
   type AuditLogEntry,
   type CalendarEvent,
+  type EmailAutomationRule,
   type EmailCampaign,
+  type EmailLogEntry,
   type EmailTemplate,
+  type EmailTriggerEvent,
   type Hackathon,
   type PlacementGuideline,
   type PlatformSettings,
@@ -12,6 +15,7 @@ import {
   type RagDocument,
 } from '@/types';
 import { generateId, mockStore, simulateLatency } from '@/mocks/store';
+import { renderEmailTemplate } from '@/utils/emailAutomation';
 import { API_CONFIG, apiRequest } from './apiClient';
 
 export const hackathonsService = {
@@ -161,6 +165,16 @@ export const ragService = {
   },
 };
 
+export interface TriggerEmailPayload {
+  triggerEvent: EmailTriggerEvent;
+  recipientEmail: string;
+  recipientName: string;
+  companyName: string;
+  driveTitle: string;
+  roundName?: string;
+  variables: Record<string, string | number | undefined>;
+}
+
 export const emailsService = {
   async listTemplates(): Promise<EmailTemplate[]> {
     if (!API_CONFIG.useMockApi) return apiRequest<EmailTemplate[]>('/emails/templates');
@@ -179,6 +193,81 @@ export const emailsService = {
     };
     mockStore.emailTemplates.unshift(created);
     return simulateLatency(created);
+  },
+  async listRules(): Promise<EmailAutomationRule[]> {
+    if (!API_CONFIG.useMockApi) return apiRequest<EmailAutomationRule[]>('/emails/rules');
+    return simulateLatency(mockStore.emailRules);
+  },
+  async updateRule(
+    id: string,
+    patch: Partial<Pick<EmailAutomationRule, 'enabled' | 'requireApproval' | 'templateId'>>
+  ): Promise<EmailAutomationRule> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<EmailAutomationRule>(`/emails/rules/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+    }
+    const rule = mockStore.emailRules.find((r) => r.id === id);
+    if (!rule) throw new Error('Automation rule not found');
+    Object.assign(rule, patch, { updatedAt: new Date().toISOString() });
+    return simulateLatency(rule);
+  },
+  async listLogs(): Promise<EmailLogEntry[]> {
+    if (!API_CONFIG.useMockApi) return apiRequest<EmailLogEntry[]>('/emails/logs');
+    return simulateLatency(mockStore.emailLogs);
+  },
+  async approveQueuedLog(id: string): Promise<EmailLogEntry> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<EmailLogEntry>(`/emails/logs/${id}/approve`, { method: 'PATCH' });
+    }
+    const entry = mockStore.emailLogs.find((l) => l.id === id);
+    if (!entry) throw new Error('Email log entry not found');
+    entry.status = 'sent';
+    entry.providerMessageId = `re_${generateId('resend')}`;
+    return simulateLatency(entry);
+  },
+  async triggerAutomatedEmail(payload: TriggerEmailPayload): Promise<EmailLogEntry | null> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<EmailLogEntry>('/emails/trigger', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
+
+    const rule = mockStore.emailRules.find((r) => r.triggerEvent === payload.triggerEvent);
+    const template =
+      mockStore.emailTemplates.find((t) => t.id === rule?.templateId) ??
+      mockStore.emailTemplates.find((t) => t.triggerEvent === payload.triggerEvent);
+
+    if (!template) return null;
+
+    const subject = renderEmailTemplate(template.subject, payload.variables);
+    const bodyRendered = renderEmailTemplate(template.bodyTemplate, payload.variables);
+    const status: EmailLogEntry['status'] =
+      rule && !rule.enabled
+        ? 'skipped_rule_disabled'
+        : rule?.requireApproval
+        ? 'queued'
+        : 'sent';
+
+    const entry: EmailLogEntry = {
+      id: generateId('eml'),
+      triggerEvent: payload.triggerEvent,
+      templateId: template.id,
+      recipientEmail: payload.recipientEmail,
+      recipientName: payload.recipientName,
+      companyName: payload.companyName,
+      driveTitle: payload.driveTitle,
+      roundName: payload.roundName,
+      subject,
+      bodyRendered,
+      status,
+      providerMessageId: status === 'sent' ? `re_${generateId('resend')}` : undefined,
+      createdAt: new Date().toISOString(),
+    };
+    mockStore.emailLogs.unshift(entry);
+    return entry;
   },
   async listCampaigns(): Promise<EmailCampaign[]> {
     if (!API_CONFIG.useMockApi) return apiRequest<EmailCampaign[]>('/emails/campaigns');
@@ -232,6 +321,26 @@ export const calendarService = {
       status: 'scheduled',
     };
     mockStore.calendarEvents.push(created);
+
+    if (created.companyName || created.driveId) {
+      await emailsService.triggerAutomatedEmail({
+        triggerEvent: 'interview_scheduled',
+        recipientEmail: 'shortlisted.candidates@universalai.in',
+        recipientName: `${created.assignedStudentsCount} Scheduled Candidates`,
+        companyName: created.companyName ?? 'ConnectX Placement Cell',
+        driveTitle: created.title,
+        roundName: created.title,
+        variables: {
+          student_name: 'Candidate',
+          company_name: created.companyName ?? 'ConnectX Placement Cell',
+          round_name: created.title,
+          interview_date: created.date,
+          interview_time: `${created.startTime}–${created.endTime}`,
+          location_or_link: created.locationOrLink,
+        },
+      });
+    }
+
     return simulateLatency(created);
   },
   async updateEventStatus(id: string, status: CalendarEvent['status']): Promise<CalendarEvent> {
@@ -255,7 +364,12 @@ export const analyticsService = {
     const students = mockStore.students;
     const companies = mockStore.companies;
     const drives = mockStore.drives;
-    const offers = mockStore.pipeline.filter((p) => p.stage === 'offered' || p.stage === 'offer_accepted');
+    const offers = mockStore.pipeline.filter(
+      (p) =>
+        p.overallStatus === 'selected' ||
+        p.overallStatus === 'offer_released' ||
+        p.overallStatus === 'offer_accepted'
+    );
 
     const totalRegisteredStudents = students.length;
     const eligibleStudents = students.filter((s) => s.activeBacklogs === 0).length;
