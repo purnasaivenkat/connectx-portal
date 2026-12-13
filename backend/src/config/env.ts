@@ -30,6 +30,7 @@ const EnvSchema = z.object({
   SMTP_FROM: z.string().optional().default('ConnectX Placement Cell <placements@universalai.in>'),
   RESEND_API_KEY: z.string().optional().default(''),
   RESEND_FROM: z.string().optional().default('ConnectX Placement Cell <onboarding@resend.dev>'),
+  REDIS_URL: z.string().optional().default(''),
 });
 
 const parsed = EnvSchema.safeParse(process.env);
@@ -55,6 +56,7 @@ export const env = {
   corsOrigins: data.CORS_ORIGIN.split(',')
     .map((o) => o.trim())
     .filter(Boolean),
+  redisUrl: data.REDIS_URL,
   supabaseUrl: data.SUPABASE_URL.replace(/\/+$/, ''),
   supabaseAnonKey: data.SUPABASE_ANON_KEY,
   supabaseServiceRoleKey: data.SUPABASE_SERVICE_ROLE_KEY,

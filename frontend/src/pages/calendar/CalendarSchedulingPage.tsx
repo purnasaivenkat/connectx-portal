@@ -3,12 +3,14 @@ import { CalendarDays, ChevronLeft, ChevronRight, Clock, MapPin, Plus, Users } f
 import type { CalendarEvent, CalendarEventType } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { calendarService } from '@/services/api';
-import { Badge, Button, Card, CardHeader, Modal, PageHeader } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, ConfirmModal, Modal, PageHeader } from '@/components/ui';
 
 export function CalendarSchedulingPage() {
   const { can } = useAuth();
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<CalendarEvent | null>(null);
   const [typeFilter, setTypeFilter] = useState<CalendarEventType | 'ALL'>('ALL');
   const [createOpen, setCreateOpen] = useState(false);
   const [cursor, setCursor] = useState(() => {
@@ -41,6 +43,8 @@ export function CalendarSchedulingPage() {
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     setError(null);
     try {
       const created = await calendarService.createEvent({
@@ -58,6 +62,8 @@ export function CalendarSchedulingPage() {
       setCreateOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create event');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -274,10 +280,16 @@ export function CalendarSchedulingPage() {
                 {can('calendar:write') && (
                   <div className="mt-2.5 flex justify-end">
                     <select
+                      aria-label={`Status for ${evt.title}`}
                       value={evt.status}
-                      onChange={(e) =>
-                        void handleStatusChange(evt.id, e.target.value as CalendarEvent['status'])
-                      }
+                      onChange={(e) => {
+                        const next = e.target.value as CalendarEvent['status'];
+                        if (next === 'cancelled' && evt.status !== 'cancelled') {
+                          setCancelTarget(evt);
+                        } else {
+                          void handleStatusChange(evt.id, next);
+                        }
+                      }}
                       className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-uai-navy"
                     >
                       <option value="scheduled">Scheduled</option>
@@ -311,7 +323,7 @@ export function CalendarSchedulingPage() {
               placeholder="e.g., Qualcomm Technical Interview Batch 1"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Event Type</label>
               <select
@@ -336,7 +348,7 @@ export function CalendarSchedulingPage() {
               />
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Date</label>
               <input
@@ -374,8 +386,8 @@ export function CalendarSchedulingPage() {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div className="col-span-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-700">Panelists (comma-separated)</label>
               <input
                 value={form.panelMembersText}
@@ -394,13 +406,38 @@ export function CalendarSchedulingPage() {
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Create Event</Button>
+            <Button type="submit" loading={saving} disabled={saving}>
+              Create Event
+            </Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(cancelTarget)}
+        onClose={() => !saving && setCancelTarget(null)}
+        onConfirm={() => {
+          if (!cancelTarget || saving) return;
+          const targetId = cancelTarget.id;
+          setSaving(true);
+          void handleStatusChange(targetId, 'cancelled').finally(() => {
+            setSaving(false);
+            setCancelTarget(null);
+          });
+        }}
+        title="Cancel Scheduled Event"
+        message={
+          cancelTarget
+            ? `Cancel "${cancelTarget.title}" scheduled for ${cancelTarget.date} (${cancelTarget.startTime}–${cancelTarget.endTime})?`
+            : ''
+        }
+        confirmLabel="Yes, Cancel Event"
+        variant="danger"
+        loading={saving}
+      />
     </div>
   );
 }

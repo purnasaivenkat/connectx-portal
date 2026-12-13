@@ -380,6 +380,14 @@ async function syncDriveStages(
   driveId: string,
   incoming: Array<{ stageId?: string; stageName: string; stageOrder: number; stageType: string; isActive: boolean }>
 ) {
+  const rpcRes = await supabaseAdmin.rpc('sync_drive_stages', {
+    p_drive_id: driveId,
+    p_stages: incoming,
+  });
+  if (!rpcRes.error) {
+    return;
+  }
+
   const { data: existingStages, error: fetchErr } = await supabaseAdmin
     .from('recruitment_stages')
     .select('*')

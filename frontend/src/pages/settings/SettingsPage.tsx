@@ -46,10 +46,33 @@ import {
   achievementsService,
   authService,
   hackathonsService,
+  mediaService,
   settingsService,
 } from '@/services/api';
+import { API_CONFIG } from '@/services/api/apiClient';
 import { formatDate, formatDateTime } from '@/utils/formatters';
-import { Badge, Button, Card, CardHeader, Modal, PageHeader } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  ConfirmModal,
+  Modal,
+  PageHeader,
+  PaginationBar,
+} from '@/components/ui';
+
+type PendingConfirmAction =
+  | { kind: 'batch'; index: number; label: string }
+  | { kind: 'department'; idx: number; label: string }
+  | { kind: 'designation'; idx: number; label: string }
+  | { kind: 'reset'; key: string }
+  | { kind: 'staff'; target: AuthUser }
+  | { kind: 'cohort_key'; id: string; code: string }
+  | { kind: 'hackathon'; id: string; title: string }
+  | { kind: 'achievement'; id: string; title: string };
+
+const SETTINGS_PAGE_SIZE = 25;
 
 import type { BadgeVariant } from '@/components/ui/Badge';
 
@@ -96,33 +119,55 @@ function resizeAvatarDataUrl(file: File, maxDim = 256): Promise<string> {
 function ImageMediaField({
   label,
   value,
+  folder = 'hackathons',
   onChange,
   onError,
 }: {
   label: string;
   value: string;
+  folder?: 'hackathons' | 'achievements' | 'branding' | 'avatars';
   onChange: (next: string) => void;
   onError: (msg: string) => void;
 }) {
+  const [uploading, setUploading] = useState(false);
+
   return (
     <div className="space-y-1.5">
       <label className="block font-medium text-slate-700">{label}</label>
       <div className="flex flex-wrap items-center gap-2">
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-uai-navy hover:bg-slate-50">
-          <ImageIcon className="h-3.5 w-3.5 text-uai-royal" /> Upload Image
+          <ImageIcon className="h-3.5 w-3.5 text-uai-royal" /> {uploading ? 'Uploading...' : 'Upload Image'}
           <input
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"
+            disabled={uploading}
             className="hidden"
             onChange={async (e) => {
               const file = e.target.files?.[0];
               e.target.value = '';
               if (!file) return;
+              if (file.size > 5 * 1024 * 1024) {
+                onError('Image exceeds the 5 MB size limit.');
+                return;
+              }
+              setUploading(true);
               try {
-                const dataUrl = await resizeAvatarDataUrl(file, 960);
-                onChange(dataUrl);
+                if (!API_CONFIG.useMockApi) {
+                  const res = await mediaService.uploadImage(file, folder);
+                  onChange(res.publicUrl);
+                } else {
+                  const dataUrl = await resizeAvatarDataUrl(file, 960);
+                  onChange(dataUrl);
+                }
               } catch {
-                onError('Could not process selected image file.');
+                try {
+                  const dataUrl = await resizeAvatarDataUrl(file, 960);
+                  onChange(dataUrl);
+                } catch {
+                  onError('Could not process or upload selected image file.');
+                }
+              } finally {
+                setUploading(false);
               }
             }}
           />
@@ -216,6 +261,9 @@ export function SettingsPage() {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<PendingConfirmAction | null>(null);
+  const [staffPage, setStaffPage] = useState(1);
+  const [auditPage, setAuditPage] = useState(1);
 
   // Profile & Security state
   const [profileForm, setProfileForm] = useState({
@@ -435,9 +483,6 @@ export function SettingsPage() {
   const handleDeleteBatch = async (index: number) => {
     if (batches.length <= 1) return;
     const target = batches[index];
-    if (!window.confirm(`Remove cohort "${target}" from active dropdowns? Existing student records will keep their label.`)) {
-      return;
-    }
     await persistBatches(
       batches.filter((_, i) => i !== index),
       `Removed cohort "${target}"`
@@ -571,7 +616,6 @@ export function SettingsPage() {
   };
 
   const handleResetStructure = async (key: string) => {
-    if (!window.confirm('Reset this configuration list back to system defaults?')) return;
     setSaving(true);
     try {
       const res = await settingsService.resetStructure(key);
@@ -690,7 +734,6 @@ export function SettingsPage() {
   };
 
   const handleRevokeStaff = async (target: AuthUser) => {
-    if (!window.confirm(`Revoke and permanently remove portal access for ${target.email}?`)) return;
     setSaving(true);
     try {
       await settingsService.deleteUser(target.id);
@@ -850,6 +893,7 @@ export function SettingsPage() {
   };
 
   const handleDeleteHackathon = async (id: string) => {
+    setSaving(true);
     setError(null);
     try {
       await hackathonsService.remove(id);
@@ -857,6 +901,8 @@ export function SettingsPage() {
       notify('Hackathon removed from database.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove hackathon');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -888,6 +934,7 @@ export function SettingsPage() {
   };
 
   const handleDeleteAchievement = async (id: string) => {
+    setSaving(true);
     setError(null);
     try {
       await achievementsService.remove(id);
@@ -895,8 +942,36 @@ export function SettingsPage() {
       notify('Achievement deleted.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete achievement');
+    } finally {
+      setSaving(false);
     }
   };
+
+  const executeConfirmAction = async () => {
+    if (!confirmAction || saving) return;
+    const action = confirmAction;
+    try {
+      if (action.kind === 'batch') await handleDeleteBatch(action.index);
+      else if (action.kind === 'department') await handleDeleteDepartment(action.idx);
+      else if (action.kind === 'designation') await handleDeleteDesignation(action.idx);
+      else if (action.kind === 'reset') await handleResetStructure(action.key);
+      else if (action.kind === 'staff') await handleRevokeStaff(action.target);
+      else if (action.kind === 'cohort_key') await handleRemoveCohortKey(action.id);
+      else if (action.kind === 'hackathon') await handleDeleteHackathon(action.id);
+      else if (action.kind === 'achievement') await handleDeleteAchievement(action.id);
+    } finally {
+      setConfirmAction(null);
+    }
+  };
+
+  const paginatedStaffUsers = staffUsers.slice(
+    (staffPage - 1) * SETTINGS_PAGE_SIZE,
+    staffPage * SETTINGS_PAGE_SIZE
+  );
+  const paginatedAuditLogs = logs.slice(
+    (auditPage - 1) * SETTINGS_PAGE_SIZE,
+    auditPage * SETTINGS_PAGE_SIZE
+  );
 
   const tabs: Array<{ id: TopTab; label: string; icon: typeof Layers; adminOnly?: boolean }> = [
     { id: 'academic_structure', label: 'Batches, Depts & Profile Fields', icon: Layers, adminOnly: true },
@@ -1110,7 +1185,8 @@ export function SettingsPage() {
                       </Button>
                       <button
                         type="button"
-                        onClick={() => void handleRemoveCohortKey(k.id)}
+                        aria-label={`Remove enrollment key ${k.code}`}
+                        onClick={() => setConfirmAction({ kind: 'cohort_key', id: k.id, code: k.code })}
                         className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2 py-1 text-rose-600 hover:bg-rose-50 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1161,7 +1237,7 @@ export function SettingsPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => void handleResetStructure('batches')}
+                      onClick={() => setConfirmAction({ kind: 'reset', key: 'batches' })}
                       disabled={saving}
                     >
                       <RotateCcw className="h-3.5 w-3.5" /> Reset Defaults
@@ -1224,7 +1300,7 @@ export function SettingsPage() {
                           <button
                             type="button"
                             disabled={batches.length <= 1 || saving}
-                            onClick={() => void handleDeleteBatch(index)}
+                            onClick={() => setConfirmAction({ kind: 'batch', index, label: batch })}
                             className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-40 cursor-pointer"
                           >
                             <Trash2 className="h-3 w-3" /> Delete
@@ -1370,7 +1446,7 @@ export function SettingsPage() {
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-uai-royal focus:outline-none"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block font-medium text-slate-700">Input Type</label>
                       <select
@@ -1431,7 +1507,7 @@ export function SettingsPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => void handleResetStructure('departments')}
+                      onClick={() => setConfirmAction({ kind: 'reset', key: 'departments' })}
                       disabled={saving}
                     >
                       <RotateCcw className="h-3.5 w-3.5" /> Reset Defaults
@@ -1445,7 +1521,7 @@ export function SettingsPage() {
                       <button
                         type="button"
                         disabled={departments.length <= 1 || saving}
-                        onClick={() => void handleDeleteDepartment(idx)}
+                        onClick={() => setConfirmAction({ kind: 'department', idx, label: dept })}
                         className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-40 cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" /> Delete
@@ -1483,7 +1559,7 @@ export function SettingsPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => void handleResetStructure('designations')}
+                      onClick={() => setConfirmAction({ kind: 'reset', key: 'designations' })}
                       disabled={saving}
                     >
                       <RotateCcw className="h-3.5 w-3.5" /> Reset Defaults
@@ -1497,7 +1573,7 @@ export function SettingsPage() {
                       <button
                         type="button"
                         disabled={designations.length <= 1 || saving}
-                        onClick={() => void handleDeleteDesignation(idx)}
+                        onClick={() => setConfirmAction({ kind: 'designation', idx, label: desig })}
                         className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-40 cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" /> Delete
@@ -1548,7 +1624,7 @@ export function SettingsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {staffUsers.map((u) => {
+                  {paginatedStaffUsers.map((u) => {
                     const isSelf = u.id === user?.id;
                     const roleKey = (u.role as AdminRole) in ROLE_BADGE_MAP ? (u.role as AdminRole) : 'faculty_viewer';
                     return (
@@ -1625,7 +1701,7 @@ export function SettingsPage() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => void handleRevokeStaff(u)}
+                                  onClick={() => setConfirmAction({ kind: 'staff', target: u })}
                                   className="rounded border border-rose-200 px-2 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
                                 >
                                   Revoke
@@ -1639,6 +1715,13 @@ export function SettingsPage() {
                   })}
                 </tbody>
               </table>
+              <PaginationBar
+                page={staffPage}
+                pageSize={SETTINGS_PAGE_SIZE}
+                total={staffUsers.length}
+                onPageChange={setStaffPage}
+                itemLabel="staff accounts"
+              />
             </div>
           </Card>
 
@@ -1659,7 +1742,7 @@ export function SettingsPage() {
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block font-medium text-slate-700">Prefix</label>
                   <select
@@ -1805,10 +1888,20 @@ export function SettingsPage() {
                       const file = e.target.files?.[0];
                       if (!file) return;
                       try {
-                        const dataUrl = await resizeAvatarDataUrl(file);
-                        setBrandingForm({ ...brandingForm, logoUrl: dataUrl });
+                        if (API_CONFIG.useMockApi) {
+                          const dataUrl = await resizeAvatarDataUrl(file);
+                          setBrandingForm({ ...brandingForm, logoUrl: dataUrl });
+                        } else {
+                          const uploaded = await mediaService.uploadImage(file, 'branding');
+                          setBrandingForm({ ...brandingForm, logoUrl: uploaded.publicUrl });
+                        }
                       } catch {
-                        setError('Could not process selected image file.');
+                        try {
+                          const fallback = await resizeAvatarDataUrl(file);
+                          setBrandingForm({ ...brandingForm, logoUrl: fallback });
+                        } catch {
+                          setError('Could not process selected image file.');
+                        }
                       }
                     }}
                   />
@@ -1975,13 +2068,27 @@ export function SettingsPage() {
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      const dataUrl = await resizeAvatarDataUrl(file);
-                      setProfileForm({ ...profileForm, profilePicUrl: dataUrl });
+                      try {
+                        if (API_CONFIG.useMockApi) {
+                          const dataUrl = await resizeAvatarDataUrl(file);
+                          setProfileForm({ ...profileForm, profilePicUrl: dataUrl });
+                        } else {
+                          const uploaded = await mediaService.uploadImage(file, 'avatars');
+                          setProfileForm({ ...profileForm, profilePicUrl: uploaded.publicUrl });
+                        }
+                      } catch {
+                        try {
+                          const fallback = await resizeAvatarDataUrl(file);
+                          setProfileForm({ ...profileForm, profilePicUrl: fallback });
+                        } catch {
+                          setError('Could not upload avatar image.');
+                        }
+                      }
                     }}
                   />
                 </label>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">Prefix</label>
                   <select
@@ -1996,7 +2103,7 @@ export function SettingsPage() {
                     <option value="Ms.">Ms.</option>
                   </select>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-medium text-slate-700">Full Name</label>
                   <input
                     required
@@ -2190,7 +2297,7 @@ export function SettingsPage() {
                       </select>
                       <button
                         type="button"
-                        onClick={() => void handleDeleteHackathon(h.id)}
+                        onClick={() => setConfirmAction({ kind: 'hackathon', id: h.id, title: h.title })}
                         className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2.5 py-1 font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" /> Remove
@@ -2432,7 +2539,7 @@ export function SettingsPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => void handleDeleteAchievement(ach.id)}
+                      onClick={() => setConfirmAction({ kind: 'achievement', id: ach.id, title: ach.title })}
                       className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2.5 py-1 font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" /> Delete
@@ -2564,22 +2671,33 @@ export function SettingsPage() {
             {logs.length === 0 ? (
               <p className="text-xs text-slate-500">No audit logs recorded yet.</p>
             ) : (
-              logs.map((log) => (
-                <div
-                  key={log.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs"
-                >
-                  <div>
-                    <span className="font-semibold text-uai-navy">{log.actorName}</span>{' '}
-                    <span className="text-slate-600">{log.action}</span>{' '}
-                    <span className="font-medium text-uai-royal">{log.targetResource}</span>
+              <>
+                {paginatedAuditLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                  >
+                    <div>
+                      <span className="font-semibold text-uai-navy">{log.actorName}</span>{' '}
+                      <span className="text-slate-600">{log.action}</span>{' '}
+                      <span className="font-medium text-uai-royal">{log.targetResource}</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-slate-500">
+                      <Badge variant="neutral">{log.actorRole}</Badge>
+                      <span>{formatDateTime(log.timestamp)}</span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 text-slate-500">
-                    <Badge variant="neutral">{log.actorRole}</Badge>
-                    <span>{formatDateTime(log.timestamp)}</span>
-                  </div>
+                ))}
+                <div className="overflow-hidden rounded-lg border border-slate-100">
+                  <PaginationBar
+                    page={auditPage}
+                    pageSize={SETTINGS_PAGE_SIZE}
+                    total={logs.length}
+                    onPageChange={setAuditPage}
+                    itemLabel="audit logs"
+                  />
                 </div>
-              ))
+              </>
             )}
           </div>
         </Card>
@@ -2593,7 +2711,7 @@ export function SettingsPage() {
       >
         {editingStaff && (
           <form onSubmit={handleSaveStaffEdit} className="space-y-3 text-sm">
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Prefix</label>
                 <input
@@ -2602,7 +2720,7 @@ export function SettingsPage() {
                   className="w-full rounded-lg border border-slate-300 px-3 py-2"
                 />
               </div>
-              <div className="col-span-2">
+              <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-medium text-slate-700">Full Name</label>
                 <input
                   required
@@ -2626,7 +2744,7 @@ export function SettingsPage() {
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Designation</label>
                 <select
@@ -2756,6 +2874,51 @@ export function SettingsPage() {
           </form>
         )}
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        onClose={() => !saving && setConfirmAction(null)}
+        onConfirm={() => void executeConfirmAction()}
+        title={
+          confirmAction?.kind === 'batch'
+            ? 'Remove Cohort / Batch'
+            : confirmAction?.kind === 'department'
+            ? 'Delete Department'
+            : confirmAction?.kind === 'designation'
+            ? 'Delete Designation'
+            : confirmAction?.kind === 'reset'
+            ? 'Reset Configuration List'
+            : confirmAction?.kind === 'staff'
+            ? 'Revoke Portal Access'
+            : confirmAction?.kind === 'cohort_key'
+            ? 'Remove Enrollment Key'
+            : confirmAction?.kind === 'hackathon'
+            ? 'Remove Hackathon'
+            : 'Delete Achievement'
+        }
+        message={
+          confirmAction?.kind === 'batch'
+            ? `Remove cohort "${confirmAction.label}" from active dropdowns? Existing student records will keep their label.`
+            : confirmAction?.kind === 'department'
+            ? `Remove department "${confirmAction.label}" from configured dropdown options?`
+            : confirmAction?.kind === 'designation'
+            ? `Remove designation "${confirmAction.label}" from configured dropdown options?`
+            : confirmAction?.kind === 'reset'
+            ? 'Reset this configuration list back to system defaults?'
+            : confirmAction?.kind === 'staff'
+            ? `Revoke and permanently remove portal access for ${confirmAction.target.email}?`
+            : confirmAction?.kind === 'cohort_key'
+            ? `Remove enrollment key "${confirmAction.code}"? Students will no longer be able to self-register with this code.`
+            : confirmAction?.kind === 'hackathon'
+            ? `Remove hackathon "${confirmAction.title}" from the database and Student Portal?`
+            : confirmAction?.kind === 'achievement'
+            ? `Delete achievement "${confirmAction.title}" permanently?`
+            : ''
+        }
+        confirmLabel={confirmAction?.kind === 'reset' ? 'Reset Defaults' : 'Confirm'}
+        variant="danger"
+        loading={saving}
+      />
     </div>
   );
 }

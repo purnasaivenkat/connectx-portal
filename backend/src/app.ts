@@ -17,6 +17,7 @@ import {
   calendarRouter,
   guidelinesRouter,
   hackathonsRouter,
+  mediaRouter,
   ragRouter,
   settingsRouter,
 } from './modules/operations.routes.js';
@@ -24,41 +25,33 @@ import { recruitmentRouter } from './modules/recruitment.routes.js';
 import { studentsRouter } from './modules/students.routes.js';
 import { getActiveEmailProvider } from './services/emailTransport.js';
 import { AppError } from './utils/errors.js';
+import { createRateLimitStore } from './utils/rateLimitStore.js';
 
-const rateWindows = new Map<string, { count: number; resetAt: number }>();
+const rateLimitStore = createRateLimitStore(env.redisUrl);
 
 function makeRateLimiter(bucket: string, maxRequests: number, windowMs: number, message: string) {
-  return (req: Request, res: Response, next: NextFunction) => {
+  return async (req: Request, res: Response, next: NextFunction) => {
     if (env.nodeEnv === 'test') return next();
-    const now = Date.now();
-    if (rateWindows.size > 2000) {
-      for (const [k, v] of rateWindows.entries()) {
-        if (v.resetAt <= now) rateWindows.delete(k);
-      }
-    }
     const key = `${bucket}:${req.ip || 'unknown'}`;
-    const entry = rateWindows.get(key);
-    if (!entry || entry.resetAt <= now) {
-      rateWindows.set(key, { count: 1, resetAt: now + windowMs });
+    try {
+      const entry = await rateLimitStore.increment(key, windowMs);
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - Date.now()) / 1000));
       res.setHeader('RateLimit-Limit', String(maxRequests));
-      res.setHeader('RateLimit-Remaining', String(Math.max(0, maxRequests - 1)));
+      res.setHeader('RateLimit-Remaining', String(Math.max(0, maxRequests - entry.count)));
+      res.setHeader('RateLimit-Reset', String(retryAfterSec));
+      if (entry.count > maxRequests) {
+        res.setHeader('Retry-After', String(retryAfterSec));
+        return res.status(429).json({
+          success: false,
+          code: 'RATE_LIMITED',
+          message,
+          requestId: req.requestId,
+        });
+      }
+      return next();
+    } catch {
       return next();
     }
-    entry.count += 1;
-    const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-    res.setHeader('RateLimit-Limit', String(maxRequests));
-    res.setHeader('RateLimit-Remaining', String(Math.max(0, maxRequests - entry.count)));
-    res.setHeader('RateLimit-Reset', String(retryAfterSec));
-    if (entry.count > maxRequests) {
-      res.setHeader('Retry-After', String(retryAfterSec));
-      return res.status(429).json({
-        success: false,
-        code: 'RATE_LIMITED',
-        message,
-        requestId: req.requestId,
-      });
-    }
-    return next();
   };
 }
 
@@ -180,6 +173,7 @@ export function createApp() {
   v1.use('/guidelines', guidelinesRouter);
   v1.use('/calendar', calendarRouter);
   v1.use('/analytics', analyticsRouter);
+  v1.use('/media', mediaRouter);
   v1.use('/public-config', publicConfigRateLimiter);
   v1.use('/rag', ragRouter);
   v1.use('/', settingsRouter);

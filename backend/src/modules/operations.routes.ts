@@ -31,6 +31,7 @@ import {
   mapPlatformSettings,
 } from '../utils/mappers.js';
 import { ALL_PERMISSIONS, type Permission } from '../utils/permissions.js';
+import { imageUpload, uploadPortalImage } from '../utils/imageUpload.js';
 import {
   assertPdfBuffer,
   pdfUpload,
@@ -46,6 +47,32 @@ export const calendarRouter = Router();
 export const analyticsRouter = Router();
 export const settingsRouter = Router();
 export const ragRouter = Router();
+export const mediaRouter = Router();
+
+mediaRouter.post(
+  '/upload',
+  requireAuth,
+  imageUpload.single('image'),
+  asyncHandler(async (req, res) => {
+    if (!req.file) {
+      throw badRequest('An image file (PNG, JPEG, WEBP, GIF) is required', 'FILE_REQUIRED');
+    }
+    const rawFolder = String(req.body?.folder || 'hackathons').toLowerCase();
+    const allowedFolders = new Set(['hackathons', 'achievements', 'branding', 'avatars']);
+    if (!allowedFolders.has(rawFolder)) {
+      throw badRequest('Invalid media folder');
+    }
+    if (req.user!.role === 'student' && rawFolder !== 'avatars') {
+      throw forbidden('Students can only upload profile avatar images', 'FORBIDDEN');
+    }
+    const uploaded = await uploadPortalImage({
+      folder: rawFolder as 'hackathons' | 'achievements' | 'branding' | 'avatars',
+      ownerId: req.user!.userId,
+      file: req.file,
+    });
+    return sendCreated(res, uploaded, 'Image uploaded');
+  })
+);
 
 function getNowInTimezone(timezone = env.appTimezone): { dateStr: string; hhmm: string } {
   const parts = new Intl.DateTimeFormat('en-CA', {

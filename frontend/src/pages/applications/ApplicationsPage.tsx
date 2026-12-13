@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, Download, Filter, Plus, XCircle } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { CheckCircle2, Download, Filter, Plus, Search, XCircle } from 'lucide-react';
 import {
   type Application,
   type ApplicationStatus,
@@ -10,7 +10,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
 import { applicationsService, drivesService } from '@/services/api';
 import { exportToCsv, formatDate } from '@/utils/formatters';
-import { Badge, Button, Card, EmptyState, Modal, PageHeader } from '@/components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader, PaginationBar } from '@/components/ui';
 
 export function ApplicationsPage() {
   const { can } = useAuth();
@@ -20,8 +20,13 @@ export function ApplicationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [driveFilter, setDriveFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | 'ALL'>('ALL');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 25;
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [confirmRejectOpen, setConfirmRejectOpen] = useState(false);
 
   const [form, setForm] = useState({
     driveId: '',
@@ -61,11 +66,13 @@ export function ApplicationsPage() {
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     const selectedDrive = drives.find((d) => d.id === form.driveId);
     if (!selectedDrive) {
       setError('Please select an existing placement drive slot before adding an application.');
       return;
     }
+    setSaving(true);
 
     let eligibilityPassed = true;
     let eligibilityFailReason: string | undefined;
@@ -114,8 +121,28 @@ export function ApplicationsPage() {
       }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create application');
+    } finally {
+      setSaving(false);
     }
   };
+
+  const filteredApplications = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return applications;
+    return applications.filter(
+      (a) =>
+        a.studentName.toLowerCase().includes(q) ||
+        a.studentRollNumber.toLowerCase().includes(q) ||
+        a.companyName.toLowerCase().includes(q) ||
+        a.driveTitle.toLowerCase().includes(q) ||
+        a.currentRound.toLowerCase().includes(q)
+    );
+  }, [applications, search]);
+
+  const pagedApplications = useMemo(
+    () => filteredApplications.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [filteredApplications, page]
+  );
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
@@ -124,16 +151,17 @@ export function ApplicationsPage() {
   };
 
   const toggleAll = () => {
-    if (selectedIds.length === applications.length) {
+    if (selectedIds.length === filteredApplications.length && filteredApplications.length > 0) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(applications.map((a) => a.id));
+      setSelectedIds(filteredApplications.map((a) => a.id));
     }
   };
 
   const handleBulkAction = async (status: ApplicationStatus) => {
-    if (!selectedIds.length) return;
+    if (!selectedIds.length || saving) return;
     setError(null);
+    setSaving(true);
     try {
       await applicationsService.bulkUpdateStatus(
         selectedIds,
@@ -143,6 +171,9 @@ export function ApplicationsPage() {
       await loadApps();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Bulk application update failed');
+    } finally {
+      setSaving(false);
+      setConfirmRejectOpen(false);
     }
   };
 
@@ -215,11 +246,30 @@ export function ApplicationsPage() {
       <Card className="p-4">
         <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
           <div className="flex flex-wrap items-center gap-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search student, roll or drive..."
+                aria-label="Search applications"
+                className="rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm"
+              />
+            </div>
+
             <div className="flex items-center gap-2">
               <Filter className="h-4 w-4 text-slate-400" />
               <select
                 value={driveFilter}
-                onChange={(e) => setDriveFilter(e.target.value)}
+                onChange={(e) => {
+                  setDriveFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by placement drive"
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
                 <option value="ALL">All Placement Drives</option>
@@ -233,7 +283,11 @@ export function ApplicationsPage() {
 
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as ApplicationStatus | 'ALL')}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as ApplicationStatus | 'ALL');
+                setPage(1);
+              }}
+              aria-label="Filter by application status"
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
             >
               <option value="ALL">All Statuses</option>
@@ -251,11 +305,16 @@ export function ApplicationsPage() {
               <span className="text-xs font-semibold text-slate-600">
                 {selectedIds.length} selected
               </span>
-              <Button size="sm" onClick={() => void handleBulkAction('shortlisted')}>
+              <Button size="sm" loading={saving} onClick={() => void handleBulkAction('shortlisted')}>
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Shortlist Selected
               </Button>
-              <Button variant="danger" size="sm" onClick={() => void handleBulkAction('rejected')}>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={saving}
+                onClick={() => setConfirmRejectOpen(true)}
+              >
                 <XCircle className="h-3.5 w-3.5" />
                 Reject
               </Button>
@@ -265,11 +324,11 @@ export function ApplicationsPage() {
       </Card>
 
       <Card className="overflow-hidden">
-        {applications.length === 0 ? (
+        {filteredApplications.length === 0 ? (
           <div className="p-6">
             <EmptyState
               icon={<Filter className="h-5 w-5" />}
-              title="No applications recorded yet"
+              title="No matching applications found"
               description="Student applications from the Student Portal or manual admin entries will appear here."
               action={
                 can('applications:moderate') && (
@@ -282,28 +341,33 @@ export function ApplicationsPage() {
             />
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-uai-border bg-uai-canvas text-xs font-semibold uppercase tracking-wider text-uai-navy">
-                <tr>
-                  <th className="w-10 px-4 py-3.5">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.length === applications.length && applications.length > 0}
-                      onChange={toggleAll}
-                      className="rounded border-slate-300 text-uai-royal"
-                    />
-                  </th>
-                  <th className="px-4 py-3.5">Candidate</th>
-                  <th className="px-4 py-3.5">Drive & Company</th>
-                  <th className="px-4 py-3.5">Eligibility Engine</th>
-                  <th className="px-4 py-3.5">Current Round</th>
-                  <th className="px-4 py-3.5">Status</th>
-                  <th className="px-4 py-3.5">Applied</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {applications.map((app) => (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-uai-border bg-uai-canvas text-xs font-semibold uppercase tracking-wider text-uai-navy">
+                  <tr>
+                    <th className="w-10 px-4 py-3.5">
+                      <input
+                        type="checkbox"
+                        checked={
+                          selectedIds.length === filteredApplications.length &&
+                          filteredApplications.length > 0
+                        }
+                        onChange={toggleAll}
+                        aria-label="Select all applications"
+                        className="rounded border-slate-300 text-uai-royal"
+                      />
+                    </th>
+                    <th className="px-4 py-3.5">Candidate</th>
+                    <th className="px-4 py-3.5">Drive & Company</th>
+                    <th className="px-4 py-3.5">Eligibility Engine</th>
+                    <th className="px-4 py-3.5">Current Round</th>
+                    <th className="px-4 py-3.5">Status</th>
+                    <th className="px-4 py-3.5">Applied</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pagedApplications.map((app) => (
                   <tr key={app.id} className="hover:bg-uai-canvas/60">
                     <td className="px-4 py-3.5">
                       <input
@@ -338,6 +402,14 @@ export function ApplicationsPage() {
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            total={filteredApplications.length}
+            page={page}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+            itemLabel="applications"
+          />
+        </>
         )}
       </Card>
 
@@ -408,7 +480,7 @@ export function ApplicationsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Year Batch</label>
               <select
@@ -446,13 +518,23 @@ export function ApplicationsPage() {
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Save Application</Button>
+            <Button type="submit" loading={saving}>Save Application</Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        open={confirmRejectOpen}
+        onClose={() => setConfirmRejectOpen(false)}
+        onConfirm={() => handleBulkAction('rejected')}
+        loading={saving}
+        title="Reject Selected Applications"
+        message={`Mark ${selectedIds.length} selected candidate application(s) as rejected? Rejection notifications will trigger according to active email rules.`}
+        confirmLabel="Reject Selected"
+      />
     </div>
   );
 }

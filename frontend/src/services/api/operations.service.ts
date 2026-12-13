@@ -786,3 +786,18 @@ export const settingsService = {
     return simulateLatency(mockStore.auditLogs);
   },
 };
+
+export const mediaService = {
+  async uploadImage(
+    file: File,
+    folder: 'hackathons' | 'achievements' | 'branding' | 'avatars' = 'hackathons'
+  ): Promise<{ storagePath: string; publicUrl: string }> {
+    const formData = new FormData();
+    formData.append('folder', folder);
+    formData.append('image', file);
+    return apiRequest<{ storagePath: string; publicUrl: string }>('/media/upload', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+};

@@ -624,6 +624,143 @@ CREATE TRIGGER trg_cleanup_drive_applications_before_delete
   BEFORE DELETE ON public.placement_drives
   FOR EACH ROW EXECUTE FUNCTION public.cleanup_drive_applications_before_delete();
 
+-- Atomic DB-level enforcement of max_offers_per_student under concurrent accept/select races
+CREATE OR REPLACE FUNCTION public.enforce_max_offers_per_student()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_student_id UUID;
+  v_max_offers INT;
+  v_existing_offers INT;
+BEGIN
+  IF NEW.overall_status NOT IN ('selected', 'offer_accepted') THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND OLD.overall_status IN ('selected', 'offer_accepted') THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT a.student_id INTO v_student_id
+  FROM public.applications a
+  WHERE a.id = NEW.application_id;
+
+  IF v_student_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtext(v_student_id::TEXT));
+
+  SELECT COALESCE(ps.max_offers_per_student, 2) INTO v_max_offers
+  FROM public.platform_settings ps
+  WHERE ps.id = 1;
+
+  IF COALESCE(v_max_offers, 0) <= 0 THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT COUNT(*)::INT INTO v_existing_offers
+  FROM public.recruitment_pipeline rp
+  JOIN public.applications a ON a.id = rp.application_id
+  WHERE a.student_id = v_student_id
+    AND rp.id IS DISTINCT FROM NEW.id
+    AND rp.overall_status IN ('selected', 'offer_accepted');
+
+  IF v_existing_offers >= v_max_offers THEN
+    RAISE EXCEPTION 'Maximum allowed accepted offers (%) reached for student', v_max_offers;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_max_offers_per_student ON public.recruitment_pipeline;
+CREATE TRIGGER trg_enforce_max_offers_per_student
+  BEFORE INSERT OR UPDATE OF overall_status ON public.recruitment_pipeline
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_max_offers_per_student();
+
+-- Transactional RPC for atomic stage reordering & pruning per drive slot
+CREATE OR REPLACE FUNCTION public.sync_drive_stages(
+  p_drive_id UUID,
+  p_stages JSONB
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_item JSONB;
+  v_idx INT := 0;
+  v_stage_id UUID;
+  v_incoming_ids UUID[] := ARRAY[]::UUID[];
+  v_old RECORD;
+  v_ref_count INT;
+  v_deact_idx INT := 0;
+BEGIN
+  UPDATE public.recruitment_stages
+  SET stage_order = stage_order + 1000
+  WHERE drive_id = p_drive_id;
+
+  FOR v_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_stages, '[]'::jsonb))
+  LOOP
+    v_idx := v_idx + 1;
+    v_stage_id := NULL;
+    IF COALESCE(v_item->>'stageId', '') ~ '^[0-9a-fA-F-]{36}$' THEN
+      SELECT rs.stage_id INTO v_stage_id
+      FROM public.recruitment_stages rs
+      WHERE rs.stage_id = (v_item->>'stageId')::UUID AND rs.drive_id = p_drive_id;
+    END IF;
+
+    IF v_stage_id IS NOT NULL THEN
+      UPDATE public.recruitment_stages
+      SET
+        stage_name = btrim(COALESCE(v_item->>'stageName', 'Round ' || v_idx::TEXT)),
+        stage_order = v_idx,
+        stage_type = COALESCE(v_item->>'stageType', 'custom'),
+        is_active = COALESCE((v_item->>'isActive')::BOOLEAN, TRUE)
+      WHERE stage_id = v_stage_id;
+      v_incoming_ids := array_append(v_incoming_ids, v_stage_id);
+    ELSE
+      INSERT INTO public.recruitment_stages (drive_id, stage_name, stage_order, stage_type, is_active)
+      VALUES (
+        p_drive_id,
+        btrim(COALESCE(v_item->>'stageName', 'Round ' || v_idx::TEXT)),
+        v_idx,
+        COALESCE(v_item->>'stageType', 'custom'),
+        COALESCE((v_item->>'isActive')::BOOLEAN, TRUE)
+      )
+      RETURNING stage_id INTO v_stage_id;
+      v_incoming_ids := array_append(v_incoming_ids, v_stage_id);
+    END IF;
+  END LOOP;
+
+  FOR v_old IN
+    SELECT stage_id
+    FROM public.recruitment_stages
+    WHERE drive_id = p_drive_id
+      AND NOT (stage_id = ANY(v_incoming_ids))
+  LOOP
+    SELECT
+      (SELECT COUNT(*) FROM public.recruitment_pipeline WHERE current_stage_id = v_old.stage_id) +
+      (SELECT COUNT(*) FROM public.candidate_stage_history WHERE stage_id = v_old.stage_id)
+    INTO v_ref_count;
+
+    IF COALESCE(v_ref_count, 0) = 0 THEN
+      DELETE FROM public.recruitment_stages WHERE stage_id = v_old.stage_id;
+    ELSE
+      v_deact_idx := v_deact_idx + 1;
+      UPDATE public.recruitment_stages
+      SET is_active = FALSE, stage_order = 900 + v_deact_idx
+      WHERE stage_id = v_old.stage_id;
+    END IF;
+  END LOOP;
+END;
+$$;
+
 -- ----------------------------------------------------------------------------
 -- 6. Aggregated Views for Slots, Companies & Analytics (RLS-aware via security_invoker)
 -- ----------------------------------------------------------------------------
@@ -1079,7 +1216,8 @@ BEGIN
   INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
   VALUES
     ('student-resumes', 'student-resumes', FALSE, 10485760, ARRAY['application/pdf']),
-    ('guideline-attachments', 'guideline-attachments', FALSE, 10485760, ARRAY['application/pdf'])
+    ('guideline-attachments', 'guideline-attachments', FALSE, 10485760, ARRAY['application/pdf']),
+    ('portal-media', 'portal-media', TRUE, 5242880, ARRAY['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
   ON CONFLICT (id) DO UPDATE SET
     public = EXCLUDED.public,
     file_size_limit = EXCLUDED.file_size_limit,
@@ -1121,6 +1259,17 @@ BEGIN
     FOR ALL USING (
       bucket_id = 'guideline-attachments'
       AND public.is_officer_or_super_admin()
+    );
+
+  DROP POLICY IF EXISTS "portal_media_public_read" ON storage.objects;
+  CREATE POLICY "portal_media_public_read" ON storage.objects
+    FOR SELECT USING (bucket_id = 'portal-media');
+
+  DROP POLICY IF EXISTS "portal_media_staff_write" ON storage.objects;
+  CREATE POLICY "portal_media_staff_write" ON storage.objects
+    FOR ALL USING (
+      bucket_id = 'portal-media'
+      AND public.is_admin_staff()
     );
 EXCEPTION WHEN undefined_table OR insufficient_privilege THEN NULL;
 END $$;

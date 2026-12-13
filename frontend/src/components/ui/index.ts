@@ -7,5 +7,6 @@ export * from './ErrorBoundary';
 export * from './Modal';
 export * from './NotFoundPage';
 export * from './PageHeader';
+export * from './PaginationBar';
 export * from './PdfPreviewModal';
 export * from './RequirePermission';

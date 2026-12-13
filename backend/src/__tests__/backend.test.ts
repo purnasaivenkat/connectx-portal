@@ -17,6 +17,7 @@ import {
 } from '../utils/excelUpload.js';
 import { assertPdfBuffer } from '../utils/pdfUpload.js';
 import { hasPermission } from '../utils/permissions.js';
+import { MemoryRateLimitStore } from '../utils/rateLimitStore.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -264,7 +265,7 @@ describe('Dynamic Cohorts, System Config & Excel Template/Import', () => {
     expect(normalizeBatchCohort('', valid, 'MCA 2026')).toBe('MCA 2026');
   });
 
-  it('generates and parses formatted Excel (.xlsx) template including custom profile fields', () => {
+  it('generates and parses formatted Excel (.xlsx) and CSV templates including custom profile fields', async () => {
     const customFields = [
       {
         key: 'githubUrl',
@@ -285,18 +286,23 @@ describe('Dynamic Cohorts, System Config & Excel Template/Import', () => {
         enabled: true,
       },
     ];
-    const buffer = generateStudentTemplateWorkbook({
+    const buffer = await generateStudentTemplateWorkbook({
       batches: ['Batch 1', 'Batch 2'],
       departments: ['Computer Science & AI', 'Data Science'],
       customFields,
     });
     expect(buffer.subarray(0, 2).toString('utf8')).toBe('PK');
 
-    const rows = parseSpreadsheetToStudentRows(buffer, customFields);
+    const rows = await parseSpreadsheetToStudentRows(buffer, customFields);
     expect(rows.length).toBe(2);
     expect(rows[0].rollNumber).toBe('UAI2027CS101');
     expect(rows[0].batch).toBe('Batch 1');
     expect(rows[0].customFields?.hackerrankUrl).toBe('https://hackerrank.com/profile/demo');
+
+    const csvBuf = Buffer.from('roll_number,full_name,email,cgpa\nUAI901,Riya Rao,riya@universalai.in,bad_cgpa\n');
+    const csvRows = await parseSpreadsheetToStudentRows(csvBuf, customFields);
+    expect(csvRows.length).toBe(1);
+    expect(csvRows[0].rowErrors?.length).toBeGreaterThan(0);
   });
 
   it('serves /public-config without auth and enforces super_admin on PUT /settings/batches', async () => {
@@ -896,5 +902,64 @@ describe('Security Hardening, Email Status & Eligibility Department Guards', () 
     expect(csvRes.headers['content-type']).toContain('text/csv');
     expect(csvRes.text.startsWith('\uFEFF')).toBe(true);
     expect(csvRes.text).toContain("'=CMD() Student");
+  });
+
+  it('validates image magic bytes and folder RBAC on /api/v1/media/upload and tracks MemoryRateLimitStore windows', async () => {
+    const store = new MemoryRateLimitStore();
+    const c1 = await store.increment('ip-test', 200);
+    expect(c1.count).toBe(1);
+    const c2 = await store.increment('ip-test', 200);
+    expect(c2.count).toBe(2);
+
+    const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+    const badBytes = Buffer.from('not-a-valid-png-header');
+
+    vi.spyOn(supabaseAdmin.storage, 'createBucket' as any).mockResolvedValue({ data: { name: 'portal-media' }, error: null });
+    vi.spyOn(supabaseAdmin.storage, 'from').mockReturnValue({
+      upload: vi.fn().mockResolvedValue({ data: { path: 'hackathons/test.png' }, error: null }),
+      getPublicUrl: vi.fn().mockReturnValue({ data: { publicUrl: 'https://cdn.example/portal-media/hackathons/test.png' } }),
+    } as any);
+
+    const app = createApp();
+
+    mockAuthUser('student', '22222222-2222-2222-2222-222222222222');
+    const studentForbidden = await request(app)
+      .post('/api/v1/media/upload')
+      .set('Authorization', 'Bearer student-jwt')
+      .field('folder', 'hackathons')
+      .attach('image', fakePng, { filename: 'banner.png', contentType: 'image/png' });
+    expect(studentForbidden.status).toBe(403);
+
+    const studentAvatarOk = await request(app)
+      .post('/api/v1/media/upload')
+      .set('Authorization', 'Bearer student-jwt')
+      .field('folder', 'avatars')
+      .attach('image', fakePng, { filename: 'avatar.png', contentType: 'image/png' });
+    expect(studentAvatarOk.status).toBe(201);
+    expect(studentAvatarOk.body.data.storagePath).toContain('avatars/22222222-2222-2222-2222-222222222222/');
+
+    vi.restoreAllMocks();
+    mockAuthUser('super_admin', '11111111-1111-1111-1111-111111111111');
+    vi.spyOn(supabaseAdmin.storage, 'createBucket' as any).mockResolvedValue({ data: { name: 'portal-media' }, error: null });
+    vi.spyOn(supabaseAdmin.storage, 'from').mockReturnValue({
+      upload: vi.fn().mockResolvedValue({ data: { path: 'branding/logo.png' }, error: null }),
+      getPublicUrl: vi.fn().mockReturnValue({ data: { publicUrl: 'https://cdn.example/portal-media/branding/logo.png' } }),
+    } as any);
+
+    const badImageRes = await request(app)
+      .post('/api/v1/media/upload')
+      .set('Authorization', 'Bearer admin-jwt')
+      .field('folder', 'branding')
+      .attach('image', badBytes, { filename: 'spoofed.png', contentType: 'image/png' });
+    expect(badImageRes.status).toBe(400);
+    expect(badImageRes.body.code).toBe('INVALID_IMAGE_CONTENT');
+
+    const adminBrandingOk = await request(app)
+      .post('/api/v1/media/upload')
+      .set('Authorization', 'Bearer admin-jwt')
+      .field('folder', 'branding')
+      .attach('image', fakePng, { filename: 'logo.png', contentType: 'image/png' });
+    expect(adminBrandingOk.status).toBe(201);
+    expect(adminBrandingOk.body.data.publicUrl).toContain('portal-media');
   });
 });

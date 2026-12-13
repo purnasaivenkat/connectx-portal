@@ -44,13 +44,16 @@ import {
   Button,
   Card,
   CardHeader,
+  ConfirmModal,
   EmptyState,
   Modal,
   PageHeader,
+  PaginationBar,
   StatCard,
 } from '@/components/ui';
 
 type ActiveTab = 'rules' | 'logs' | 'templates' | 'campaigns';
+const PAGE_SIZE = 25;
 
 export function EmailAutomationPage() {
   const { user, can } = useAuth();
@@ -66,6 +69,13 @@ export function EmailAutomationPage() {
 
   const [logEventFilter, setLogEventFilter] = useState<EmailTriggerEvent | 'ALL'>('ALL');
   const [logStatusFilter, setLogStatusFilter] = useState<EmailLogStatus | 'ALL'>('ALL');
+  const [logsPage, setLogsPage] = useState(1);
+  const [campaignsPage, setCampaignsPage] = useState(1);
+
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [deleteTemplateTarget, setDeleteTemplateTarget] = useState<EmailTemplate | null>(null);
+  const [deleteCampaignTarget, setDeleteCampaignTarget] = useState<EmailCampaign | null>(null);
 
   const [composeOpen, setComposeOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
@@ -179,6 +189,8 @@ export function EmailAutomationPage() {
   };
 
   const handleApproveLog = async (id: string) => {
+    if (busyId) return;
+    setBusyId(id);
     try {
       setError(null);
       const updated = await emailsService.approveQueuedLog(id);
@@ -186,10 +198,14 @@ export function EmailAutomationPage() {
       setDigestBanner(`Approved and processed email for ${updated.recipientEmail}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to approve queued email');
+    } finally {
+      setBusyId(null);
     }
   };
 
   const handleRejectLog = async (id: string) => {
+    if (busyId) return;
+    setBusyId(id);
     try {
       setError(null);
       const updated = await emailsService.rejectQueuedLog(id);
@@ -197,10 +213,14 @@ export function EmailAutomationPage() {
       setDigestBanner(`Dismissed queued email for ${updated.recipientEmail}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to dismiss queued email');
+    } finally {
+      setBusyId(null);
     }
   };
 
   const handleRetryLog = async (id: string) => {
+    if (busyId) return;
+    setBusyId(id);
     try {
       setError(null);
       const updated = await emailsService.retryLog(id);
@@ -212,6 +232,8 @@ export function EmailAutomationPage() {
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to retry email delivery');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -255,6 +277,8 @@ export function EmailAutomationPage() {
 
   const handleLaunch = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     setError(null);
     try {
       const selectedDrive = drives.find((d) => d.id === form.driveId);
@@ -284,6 +308,8 @@ export function EmailAutomationPage() {
       setDigestBanner(`Campaign "${created.name}" recorded (${created.recipientCount} recipient(s)).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to launch campaign');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -316,6 +342,8 @@ export function EmailAutomationPage() {
 
   const handleCreateTemplate = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     setError(null);
     try {
       const payload = {
@@ -346,10 +374,14 @@ export function EmailAutomationPage() {
       setEditingTemplateId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save email template');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleDeleteTemplate = async (tpl: EmailTemplate) => {
+    if (saving) return;
+    setSaving(true);
     try {
       setError(null);
       await emailsService.deleteTemplate(tpl.id);
@@ -357,16 +389,24 @@ export function EmailAutomationPage() {
       setDigestBanner(`Deleted template "${tpl.name}".`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete email template');
+    } finally {
+      setSaving(false);
+      setDeleteTemplateTarget(null);
     }
   };
 
   const handleDeleteCampaign = async (cmp: EmailCampaign) => {
+    if (saving) return;
+    setSaving(true);
     try {
       setError(null);
       await emailsService.deleteCampaign(cmp.id);
       setCampaigns((prev) => prev.filter((c) => c.id !== cmp.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete campaign');
+    } finally {
+      setSaving(false);
+      setDeleteCampaignTarget(null);
     }
   };
 
@@ -379,6 +419,13 @@ export function EmailAutomationPage() {
       }),
     [logs, logEventFilter, logStatusFilter]
   );
+
+  useEffect(() => {
+    setLogsPage(1);
+  }, [logEventFilter, logStatusFilter]);
+
+  const paginatedLogs = filteredLogs.slice((logsPage - 1) * PAGE_SIZE, logsPage * PAGE_SIZE);
+  const paginatedCampaigns = campaigns.slice((campaignsPage - 1) * PAGE_SIZE, campaignsPage * PAGE_SIZE);
 
   const enabledRulesCount = rules.filter((r) => r.enabled).length;
   const sentLogsCount = logs.filter((l) => l.status === 'sent').length;
@@ -803,7 +850,7 @@ export function EmailAutomationPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredLogs.map((log) => {
+                  {paginatedLogs.map((log) => {
                     const evMeta = getTriggerMeta(log.triggerEvent);
                     const stMeta = getLogStatusMeta(log.status);
                     return (
@@ -851,12 +898,18 @@ export function EmailAutomationPage() {
                             </Button>
                             {log.status === 'queued' && can('emails:send') && (
                               <>
-                                <Button size="sm" onClick={() => void handleApproveLog(log.id)}>
+                                <Button
+                                  size="sm"
+                                  disabled={busyId === log.id}
+                                  loading={busyId === log.id}
+                                  onClick={() => void handleApproveLog(log.id)}
+                                >
                                   <Send className="h-3.5 w-3.5" /> Approve &amp; Send
                                 </Button>
                                 <Button
                                   size="sm"
                                   variant="outline"
+                                  disabled={busyId === log.id}
                                   onClick={() => void handleRejectLog(log.id)}
                                 >
                                   <XCircle className="h-3.5 w-3.5" /> Dismiss
@@ -867,6 +920,8 @@ export function EmailAutomationPage() {
                               <Button
                                 size="sm"
                                 variant="outline"
+                                disabled={busyId === log.id}
+                                loading={busyId === log.id}
                                 onClick={() => void handleRetryLog(log.id)}
                               >
                                 <Send className="h-3.5 w-3.5" /> Retry
@@ -879,6 +934,13 @@ export function EmailAutomationPage() {
                   })}
                 </tbody>
               </table>
+              <PaginationBar
+                page={logsPage}
+                pageSize={PAGE_SIZE}
+                total={filteredLogs.length}
+                onPageChange={setLogsPage}
+                itemLabel="logs"
+              />
             </div>
           )}
         </Card>
@@ -940,7 +1002,8 @@ export function EmailAutomationPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => void handleDeleteTemplate(tpl)}
+                      aria-label={`Delete template ${tpl.name}`}
+                      onClick={() => setDeleteTemplateTarget(tpl)}
                     >
                       <Trash2 className="h-3.5 w-3.5 text-rose-600" />
                     </Button>
@@ -979,6 +1042,7 @@ export function EmailAutomationPage() {
                 />
               </div>
             ) : (
+              <>
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-uai-border bg-uai-canvas text-xs font-semibold uppercase tracking-wider text-uai-navy">
                   <tr>
@@ -991,7 +1055,7 @@ export function EmailAutomationPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {campaigns.map((cmp) => (
+                  {paginatedCampaigns.map((cmp) => (
                     <tr key={cmp.id} className="hover:bg-uai-canvas/60">
                       <td className="px-5 py-3.5">
                         <p className="font-semibold text-uai-navy">{cmp.name}</p>
@@ -1039,7 +1103,8 @@ export function EmailAutomationPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => void handleDeleteCampaign(cmp)}
+                            aria-label={`Delete campaign ${cmp.name}`}
+                            onClick={() => setDeleteCampaignTarget(cmp)}
                           >
                             <Trash2 className="h-3.5 w-3.5 text-rose-600" />
                           </Button>
@@ -1049,6 +1114,14 @@ export function EmailAutomationPage() {
                   ))}
                 </tbody>
               </table>
+              <PaginationBar
+                page={campaignsPage}
+                pageSize={PAGE_SIZE}
+                total={campaigns.length}
+                onPageChange={setCampaignsPage}
+                itemLabel="campaigns"
+              />
+              </>
             )}
           </div>
         </Card>
@@ -1193,10 +1266,12 @@ export function EmailAutomationPage() {
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setTemplateOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setTemplateOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Save Template</Button>
+            <Button type="submit" loading={saving} disabled={saving}>
+              Save Template
+            </Button>
           </div>
         </form>
       </Modal>
@@ -1345,16 +1420,50 @@ export function EmailAutomationPage() {
           )}
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setComposeOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setComposeOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">
+            <Button type="submit" loading={saving} disabled={saving}>
               <Send className="h-3.5 w-3.5" />
               {form.scheduleMode === 'now' ? 'Dispatch Now' : 'Schedule Campaign'}
             </Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(deleteTemplateTarget)}
+        onClose={() => !saving && setDeleteTemplateTarget(null)}
+        onConfirm={() => {
+          if (deleteTemplateTarget) void handleDeleteTemplate(deleteTemplateTarget);
+        }}
+        title="Delete Email Template"
+        message={
+          deleteTemplateTarget
+            ? `Delete template "${deleteTemplateTarget.name}"? Existing automation rules referencing it will lose their linked template.`
+            : ''
+        }
+        confirmLabel="Delete Template"
+        variant="danger"
+        loading={saving}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteCampaignTarget)}
+        onClose={() => !saving && setDeleteCampaignTarget(null)}
+        onConfirm={() => {
+          if (deleteCampaignTarget) void handleDeleteCampaign(deleteCampaignTarget);
+        }}
+        title="Delete Email Campaign"
+        message={
+          deleteCampaignTarget
+            ? `Delete campaign "${deleteCampaignTarget.name}" (${deleteCampaignTarget.audienceLabel}) from history?`
+            : ''
+        }
+        confirmLabel="Delete Campaign"
+        variant="danger"
+        loading={saving}
+      />
     </div>
   );
 }

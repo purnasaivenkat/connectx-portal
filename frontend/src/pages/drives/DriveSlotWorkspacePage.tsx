@@ -20,7 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { RecruitmentStagesEditor } from '@/components/recruitment/RecruitmentStagesEditor';
-import { Badge, Button, Card, EmptyState, Modal, PageHeader } from '@/components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader, PaginationBar } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
 import {
   applicationsService,
@@ -40,6 +40,7 @@ import { CANDIDATE_STAGE_STATUS_META, isEliminatedStatus } from '@/utils/recruit
 
 type SlotTab = 'eligible' | 'rounds' | 'applications' | 'schedule';
 type EligibilityFilter = 'eligible' | 'all' | 'enrolled' | 'unenrolled';
+const PAGE_SIZE = 25;
 
 export function DriveSlotWorkspacePage() {
   const { driveId } = useParams<{ driveId: string }>();
@@ -75,8 +76,11 @@ export function DriveSlotWorkspacePage() {
     offerCtcLpa: '',
   });
 
-  // Slot Applications selection
+  // Slot Applications selection & table pagination
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>([]);
+  const [eligiblePage, setEligiblePage] = useState(1);
+  const [appsPage, setAppsPage] = useState(1);
+  const [bulkRejectConfirmOpen, setBulkRejectConfirmOpen] = useState(false);
 
   // Schedule modal
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -140,6 +144,19 @@ export function DriveSlotWorkspacePage() {
       );
     });
   }, [workspace, eligFilter, search]);
+
+  useEffect(() => {
+    setEligiblePage(1);
+  }, [eligFilter, search]);
+
+  const paginatedStudents = filteredStudents.slice(
+    (eligiblePage - 1) * PAGE_SIZE,
+    eligiblePage * PAGE_SIZE
+  );
+  const paginatedApplications = (workspace?.applications ?? []).slice(
+    (appsPage - 1) * PAGE_SIZE,
+    appsPage * PAGE_SIZE
+  );
 
   const eligibleCount = useMemo(
     () => workspace?.eligibleStudents.filter((e) => e.eligible).length ?? 0,
@@ -578,7 +595,7 @@ export function DriveSlotWorkspacePage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredStudents.map((entry) => {
+                    {paginatedStudents.map((entry) => {
                       const st = entry.student;
                       const checked = selectedStudentIds.includes(st.id);
                       return (
@@ -646,6 +663,13 @@ export function DriveSlotWorkspacePage() {
                     })}
                   </tbody>
                 </table>
+                <PaginationBar
+                  page={eligiblePage}
+                  pageSize={PAGE_SIZE}
+                  total={filteredStudents.length}
+                  onPageChange={setEligiblePage}
+                  itemLabel="students"
+                />
               </div>
             )}
           </Card>
@@ -822,7 +846,7 @@ export function DriveSlotWorkspacePage() {
                   variant="outline"
                   size="sm"
                   disabled={selectedAppIds.length === 0 || busyId === 'bulk-apps'}
-                  onClick={() => void handleBulkApps('rejected')}
+                  onClick={() => setBulkRejectConfirmOpen(true)}
                 >
                   Reject Selected
                 </Button>
@@ -868,7 +892,7 @@ export function DriveSlotWorkspacePage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {workspace?.applications.map((app) => (
+                    {paginatedApplications.map((app) => (
                       <tr key={app.id}>
                         <td className="px-4 py-3">
                           <input
@@ -926,6 +950,13 @@ export function DriveSlotWorkspacePage() {
                     ))}
                   </tbody>
                 </table>
+                <PaginationBar
+                  page={appsPage}
+                  pageSize={PAGE_SIZE}
+                  total={workspace?.applications.length ?? 0}
+                  onPageChange={setAppsPage}
+                  itemLabel="applications"
+                />
               </div>
             )}
           </Card>
@@ -994,7 +1025,7 @@ export function DriveSlotWorkspacePage() {
       >
         {inspectedStudent && (
           <div className="space-y-4 text-xs">
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-uai-border bg-uai-canvas p-3.5">
+            <div className="grid grid-cols-1 gap-3 rounded-xl border border-uai-border bg-uai-canvas p-3.5 sm:grid-cols-2">
               <div>
                 <span className="text-slate-500">Email</span>
                 <p className="font-semibold text-uai-navy">{inspectedStudent.student.email}</p>
@@ -1124,7 +1155,7 @@ export function DriveSlotWorkspacePage() {
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-semibold text-slate-700">Score (0–100)</label>
               <input
@@ -1220,7 +1251,7 @@ export function DriveSlotWorkspacePage() {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-semibold text-slate-700">Event Type</label>
               <select
@@ -1247,7 +1278,7 @@ export function DriveSlotWorkspacePage() {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-semibold text-slate-700">Start Time</label>
               <input
@@ -1289,15 +1320,28 @@ export function DriveSlotWorkspacePage() {
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setScheduleOpen(false)}>
+            <Button type="button" variant="outline" disabled={savingEvent} onClick={() => setScheduleOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={savingEvent}>
+            <Button type="submit" disabled={savingEvent} loading={savingEvent}>
               {savingEvent ? 'Scheduling...' : 'Create & Notify Candidates'}
             </Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        open={bulkRejectConfirmOpen}
+        onClose={() => busyId !== 'bulk-apps' && setBulkRejectConfirmOpen(false)}
+        onConfirm={() => {
+          void handleBulkApps('rejected').finally(() => setBulkRejectConfirmOpen(false));
+        }}
+        title="Reject Selected Slot Applications"
+        message={`Reject ${selectedAppIds.length} selected application(s) in this placement slot? Rejected students will be notified according to your email automation rules.`}
+        confirmLabel="Yes, Reject Selected"
+        variant="danger"
+        loading={busyId === 'bulk-apps'}
+      />
     </div>
   );
 }

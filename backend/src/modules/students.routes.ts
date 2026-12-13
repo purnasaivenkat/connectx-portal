@@ -55,6 +55,26 @@ function escapeCsvCell(val: unknown): string {
   return str;
 }
 
+async function processWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIdx = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIdx;
+        nextIdx += 1;
+        if (idx >= items.length) break;
+        await worker(items[idx], idx);
+      }
+    })
+  );
+}
+
 const CreateStudentSchema = z.object({
   rollNumber: z.string().min(2),
   fullName: z.string().min(2),
@@ -468,7 +488,7 @@ studentsRouter.get(
   requirePermission('students:read'),
   asyncHandler(async (_req, res) => {
     const structure = await getSystemStructureConfig();
-    const workbookBuffer = generateStudentTemplateWorkbook({
+    const workbookBuffer = await generateStudentTemplateWorkbook({
       batches: structure.batches,
       departments: structure.departments,
       customFields: structure.studentProfileFields,
@@ -684,6 +704,7 @@ studentsRouter.post(
     let updatedCount = 0;
     const errors: Array<{ row: number; rollNumber?: string; message: string }> = [];
     const seenRolls = new Set<string>();
+    const validQueue: Array<{ rowNum: number; roll: string; item: Record<string, any> }> = [];
 
     for (let i = 0; i < parsed.data.students.length; i += 1) {
       const r = parsed.data.students[i];
@@ -697,16 +718,19 @@ studentsRouter.post(
         continue;
       }
       seenRolls.add(roll);
+      validQueue.push({ rowNum: i + 1, roll, item: r });
+    }
 
-      const optNum = (raw: unknown, min: number, max: number, label: string): number | undefined => {
-        if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
-        const parsedNum = Number(raw);
-        if (!Number.isFinite(parsedNum) || parsedNum < min || parsedNum > max) {
-          throw new Error(`${label} must be between ${min} and ${max}`);
-        }
-        return parsedNum;
-      };
+    const optNum = (raw: unknown, min: number, max: number, label: string): number | undefined => {
+      if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
+      const parsedNum = Number(raw);
+      if (!Number.isFinite(parsedNum) || parsedNum < min || parsedNum > max) {
+        throw new Error(`${label} must be between ${min} and ${max}`);
+      }
+      return parsedNum;
+    };
 
+    await processWithConcurrency(validQueue, 8, async ({ rowNum, roll, item: r }) => {
       try {
         const cgpa = optNum(r.cgpa, 0, 10, 'CGPA');
         const activeBacklogs = optNum(r.activeBacklogs, 0, 50, 'Active backlogs');
@@ -747,12 +771,12 @@ studentsRouter.post(
         else updatedCount += 1;
       } catch (err) {
         errors.push({
-          row: i + 1,
+          row: rowNum,
           rollNumber: roll,
           message: err instanceof Error ? err.message : 'Import failed',
         });
       }
-    }
+    });
 
     publishRealtimeEvent('directory_changed', { targetBatch: defaultBatch, createdCount, updatedCount });
     await recordAuditLog(req.user, 'STUDENTS_BULK_IMPORTED', `batch:${defaultBatch}`, {
@@ -794,7 +818,7 @@ studentsRouter.post(
       'Computer Science & AI';
 
     const defaultBatch = normalizeBatchCohort(rawTargetBatch, structure.batches, structure.batches[0]);
-    const parsedRows = parseSpreadsheetToStudentRows(req.file.buffer, structure.studentProfileFields);
+    const parsedRows = await parseSpreadsheetToStudentRows(req.file.buffer, structure.studentProfileFields);
 
     if (parsedRows.length === 0) {
       throw badRequest('No valid student rows found in uploaded file');
@@ -807,6 +831,7 @@ studentsRouter.post(
     let updatedCount = 0;
     const errors: Array<{ row: number; rollNumber?: string; message: string }> = [];
     const seenRolls = new Set<string>();
+    const validUploadQueue: typeof parsedRows = [];
 
     for (const row of parsedRows) {
       if (!row.rollNumber || !row.fullName) {
@@ -818,7 +843,10 @@ studentsRouter.post(
         continue;
       }
       seenRolls.add(row.rollNumber);
+      validUploadQueue.push(row);
+    }
 
+    await processWithConcurrency(validUploadQueue, 8, async (row) => {
       try {
         if (row.rowErrors && row.rowErrors.length > 0) {
           throw new Error(row.rowErrors.join('; '));
@@ -851,7 +879,7 @@ studentsRouter.post(
           message: err instanceof Error ? err.message : 'Row import failed',
         });
       }
-    }
+    });
 
     publishRealtimeEvent('directory_changed', { targetBatch: defaultBatch, createdCount, updatedCount });
     await recordAuditLog(req.user, 'STUDENTS_EXCEL_IMPORTED', `batch:${defaultBatch}`, {

@@ -33,7 +33,7 @@ import {
   OVERALL_STATUS_META,
   STAGE_TYPE_PRESETS,
 } from '@/utils/recruitmentStages';
-import { Badge, Button, Card, CardHeader, EmptyState, Modal, PageHeader, StatCard } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, EmptyState, Modal, PageHeader, PaginationBar, StatCard } from '@/components/ui';
 import { RecruitmentStagesEditor } from '@/components/recruitment/RecruitmentStagesEditor';
 
 export function RecruitmentSelectionPage() {
@@ -49,6 +49,9 @@ export function RecruitmentSelectionPage() {
   // Aggregate view filters
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<OverallSelectionStatus | 'ALL'>('ALL');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 25;
+  const [saving, setSaving] = useState(false);
 
   // Modals
   const [addOpen, setAddOpen] = useState(false);
@@ -154,6 +157,7 @@ export function RecruitmentSelectionPage() {
 
   const handleAddCandidate = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     const drive = drives.find((d) => d.id === addForm.driveId);
     if (!drive) return;
     const stage =
@@ -163,6 +167,7 @@ export function RecruitmentSelectionPage() {
 
     const parsedScore = addForm.score.trim() ? Number(addForm.score) : undefined;
     setError(null);
+    setSaving(true);
     try {
       const created = await recruitmentService.addCandidate({
         driveId: drive.id,
@@ -181,6 +186,8 @@ export function RecruitmentSelectionPage() {
       setAddOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add candidate to pipeline');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -214,7 +221,8 @@ export function RecruitmentSelectionPage() {
 
   const handleSaveProgress = async (e: FormEvent) => {
     e.preventDefault();
-    if (!editing) return;
+    if (!editing || saving) return;
+    setSaving(true);
     const targetStage =
       editingDriveStages.find((s) => s.stageId === progressForm.targetStageId) ??
       editingDriveStages[0];
@@ -238,11 +246,14 @@ export function RecruitmentSelectionPage() {
       setEditing(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save candidate progress');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handlePassAndAdvance = async () => {
-    if (!editing || !nextSequentialStage) return;
+    if (!editing || !nextSequentialStage || saving) return;
+    setSaving(true);
     const parsedScore = progressForm.score.trim() ? Number(progressForm.score) : undefined;
     try {
       const updated = await recruitmentService.advanceStage(editing.id, {
@@ -261,6 +272,8 @@ export function RecruitmentSelectionPage() {
       setEditing(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to advance candidate');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -755,6 +768,7 @@ export function RecruitmentSelectionPage() {
                 />
               </div>
             ) : (
+              <>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-uai-border bg-slate-50/70 text-xs font-semibold uppercase tracking-wider text-uai-navy">
@@ -769,7 +783,9 @@ export function RecruitmentSelectionPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredAggregateCandidates.map((cand) => {
+                    {filteredAggregateCandidates
+                      .slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+                      .map((cand) => {
                       const stMeta = CANDIDATE_STAGE_STATUS_META[cand.stageStatus];
                       const ovMeta = OVERALL_STATUS_META[cand.overallStatus];
                       return (
@@ -822,6 +838,14 @@ export function RecruitmentSelectionPage() {
                   </tbody>
                 </table>
               </div>
+              <PaginationBar
+                total={filteredAggregateCandidates.length}
+                page={page}
+                pageSize={PAGE_SIZE}
+                onPageChange={setPage}
+                itemLabel="candidates"
+              />
+            </>
             )}
           </Card>
         </div>
@@ -958,10 +982,10 @@ export function RecruitmentSelectionPage() {
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setAddOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Add to Pipeline</Button>
+            <Button type="submit" loading={saving}>Add to Pipeline</Button>
           </div>
         </form>
       </Modal>
@@ -982,7 +1006,7 @@ export function RecruitmentSelectionPage() {
                 <span className="font-medium text-uai-green-dark">
                   Quick action: Move to Round {nextSequentialStage.stageOrder} ({nextSequentialStage.stageName})
                 </span>
-                <Button type="button" size="sm" onClick={() => void handlePassAndAdvance()}>
+                <Button type="button" size="sm" loading={saving} onClick={() => void handlePassAndAdvance()}>
                   Pass &amp; Advance <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
               </div>
@@ -1071,10 +1095,10 @@ export function RecruitmentSelectionPage() {
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setEditing(null)}>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setEditing(null)}>
               Cancel
             </Button>
-            <Button type="submit">Save Progress</Button>
+            <Button type="submit" loading={saving}>Save Progress</Button>
           </div>
         </form>
       </Modal>

@@ -1,11 +1,12 @@
+import { Readable } from 'node:stream';
+import ExcelJS from 'exceljs';
 import multer from 'multer';
-import * as XLSX from 'xlsx';
 import type { StudentProfileFieldDef } from '../services/systemSettingsService.js';
 import { badRequest } from './errors.js';
 
 export const MAX_SPREADSHEET_BYTES = 10 * 1024 * 1024; // 10 MB
 
-const ALLOWED_EXTENSIONS = ['.xlsx', '.xls', '.csv'];
+const ALLOWED_EXTENSIONS = ['.xlsx', '.csv'];
 
 export const spreadsheetUpload = multer({
   storage: multer.memoryStorage(),
@@ -14,7 +15,7 @@ export const spreadsheetUpload = multer({
     const lower = file.originalname.toLowerCase();
     const ok = ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext));
     if (!ok) {
-      return cb(badRequest('Only Excel (.xlsx, .xls) or CSV (.csv) files are allowed', 'INVALID_FILE_TYPE'));
+      return cb(badRequest('Only Excel (.xlsx) or CSV (.csv) files are allowed', 'INVALID_FILE_TYPE'));
     }
     cb(null, true);
   },
@@ -77,31 +78,74 @@ function resolveHeaderKey(rawHeader: string, customFields: StudentProfileFieldDe
   return null;
 }
 
-export function parseSpreadsheetToStudentRows(
+function extractCellString(val: ExcelJS.CellValue): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return String(val).trim();
+  }
+  if (val instanceof Date) {
+    return val.toISOString().slice(0, 10);
+  }
+  if (typeof val === 'object') {
+    if ('text' in val && val.text !== undefined) return String(val.text).trim();
+    if ('result' in val && val.result !== undefined) return String(val.result).trim();
+    if ('hyperlink' in val && val.hyperlink !== undefined) return String(val.hyperlink).trim();
+    if ('richText' in val && Array.isArray(val.richText)) {
+      return val.richText.map((part) => part.text ?? '').join('').trim();
+    }
+  }
+  return '';
+}
+
+function sanitizeExcelCell(val: unknown): string | number {
+  if (typeof val === 'number') return val;
+  const s = val === undefined || val === null ? '' : String(val);
+  return /^[=+\-@\t\r]/.test(s.trimStart()) ? `'${s}` : s;
+}
+
+export async function parseSpreadsheetToStudentRows(
   buffer: Buffer,
   customFields: StudentProfileFieldDef[] = []
-): ParsedStudentImportRow[] {
-  const workbook = XLSX.read(buffer, { type: 'buffer' });
-  const firstSheetName = workbook.SheetNames[0];
-  if (!firstSheetName) {
-    throw badRequest('Uploaded spreadsheet contains no worksheets');
+): Promise<ParsedStudentImportRow[]> {
+  const workbook = new ExcelJS.Workbook();
+  const isZipXlsx = buffer.length >= 2 && buffer[0] === 0x50 && buffer[1] === 0x4b;
+  if (isZipXlsx) {
+    await workbook.xlsx.load(buffer as any);
+  } else {
+    await workbook.csv.read(Readable.from(buffer));
   }
-  const sheet = workbook.Sheets[firstSheetName];
-  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+
+  const sheet = workbook.worksheets[0];
+  if (!sheet || sheet.rowCount === 0) {
+    throw badRequest('Uploaded spreadsheet contains no worksheets or rows');
+  }
+
+  const headerRow = sheet.getRow(1);
+  const headersByCol = new Map<number, string>();
+  headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+    const text = extractCellString(cell.value);
+    if (text) headersByCol.set(colNumber, text);
+  });
+
+  if (headersByCol.size === 0) {
+    throw badRequest('Uploaded spreadsheet has no header columns in row 1');
+  }
 
   const results: ParsedStudentImportRow[] = [];
-  rawRows.forEach((rawRow, idx) => {
+
+  sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+    if (rowNumber === 1) return;
+
     const mapped: Partial<ParsedStudentImportRow> = {
-      rowNumber: idx + 2,
+      rowNumber,
       customFields: {},
     };
-
     const rowErrors: string[] = [];
 
-    for (const [colKey, cellVal] of Object.entries(rawRow)) {
-      const target = resolveHeaderKey(colKey, customFields);
+    for (const [colNumber, colHeader] of headersByCol.entries()) {
+      const target = resolveHeaderKey(colHeader, customFields);
       if (!target) continue;
-      const strVal = String(cellVal ?? '').trim();
+      const strVal = extractCellString(row.getCell(colNumber).value);
       if (!strVal) continue;
 
       if (target.startsWith('custom:')) {
@@ -158,11 +202,11 @@ export function parseSpreadsheetToStudentRows(
   return results;
 }
 
-export function generateStudentTemplateWorkbook(params: {
+export async function generateStudentTemplateWorkbook(params: {
   batches: string[];
   departments: string[];
   customFields: StudentProfileFieldDef[];
-}): Buffer {
+}): Promise<Buffer> {
   const sampleBatch1 = params.batches[0] || '1st Year';
   const sampleBatch2 = params.batches[1] || sampleBatch1;
   const sampleDept1 = params.departments[0] || 'Computer Science & AI';
@@ -181,13 +225,13 @@ export function generateStudentTemplateWorkbook(params: {
     sec: string,
     cgpa: number
   ) => {
-    const base: Record<string, unknown> = {
+    const base: Record<string, string | number> = {
       roll_number: roll,
       full_name: name,
       email,
-      batch,
-      department: dept,
-      section: sec,
+      batch: sanitizeExcelCell(batch),
+      department: sanitizeExcelCell(dept),
+      section: sanitizeExcelCell(sec),
       phone: '+91 9876543210',
       cgpa,
       active_backlogs: 0,
@@ -199,36 +243,54 @@ export function generateStudentTemplateWorkbook(params: {
       password: '',
     };
     for (const ef of extraFields) {
-      base[ef.key] = ef.placeholder || '';
+      base[ef.key] = sanitizeExcelCell(ef.placeholder || '');
     }
     return base;
   };
 
   const rows = [
     buildRow('UAI2027CS101', 'Aarav Sharma', 'aarav.sharma@universalai.in', sampleBatch1, sampleDept1, 'A', 8.75),
-    buildRow('UAI2027DS102', 'Diya Mehta', 'diya.mehta@universalai.in', sampleBatch2, sampleDept2, 'B', 9.10),
+    buildRow('UAI2027DS102', 'Diya Mehta', 'diya.mehta@universalai.in', sampleBatch2, sampleDept2, 'B', 9.1),
   ];
 
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.json_to_sheet(rows);
-  ws['!cols'] = Object.keys(rows[0]).map((key) => ({ wch: Math.max(key.length + 4, 18) }));
-  XLSX.utils.book_append_sheet(wb, ws, 'Students');
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'ConnectX Placement Cell';
 
-  const metaRows = [
-    { Setting: 'Configured Batches / Cohorts', Values: params.batches.join(', ') },
-    { Setting: 'Configured Departments', Values: params.departments.join(', ') },
-    {
-      Setting: 'Custom Profile Fields',
-      Values: params.customFields.filter((f) => f.enabled).map((f) => `${f.label} (${f.key})`).join(', '),
-    },
-    {
-      Setting: 'Notes',
-      Values: 'Leave password blank to auto-generate temporary password. Use "Assign all uploaded students" checkbox during import to place every row into a single target batch.',
-    },
+  const ws = wb.addWorksheet('Students');
+  const keys = Object.keys(rows[0]);
+  ws.columns = keys.map((key) => ({
+    header: key,
+    key,
+    width: Math.max(key.length + 4, 18),
+  }));
+  for (const r of rows) {
+    ws.addRow(r);
+  }
+  ws.getRow(1).font = { bold: true };
+
+  const metaSheet = wb.addWorksheet('Reference_Settings');
+  metaSheet.columns = [
+    { header: 'Setting', key: 'setting', width: 28 },
+    { header: 'Values', key: 'values', width: 70 },
   ];
-  const metaSheet = XLSX.utils.json_to_sheet(metaRows);
-  metaSheet['!cols'] = [{ wch: 28 }, { wch: 70 }];
-  XLSX.utils.book_append_sheet(wb, metaSheet, 'Reference_Settings');
+  metaSheet.addRow({ setting: 'Configured Batches / Cohorts', values: sanitizeExcelCell(params.batches.join(', ')) });
+  metaSheet.addRow({ setting: 'Configured Departments', values: sanitizeExcelCell(params.departments.join(', ')) });
+  metaSheet.addRow({
+    setting: 'Custom Profile Fields',
+    values: sanitizeExcelCell(
+      params.customFields
+        .filter((f) => f.enabled)
+        .map((f) => `${f.label} (${f.key})`)
+        .join(', ')
+    ),
+  });
+  metaSheet.addRow({
+    setting: 'Notes',
+    values:
+      'Leave password blank to auto-generate temporary password. Use "Assign all uploaded students" checkbox during import to place every row into a single target batch.',
+  });
+  metaSheet.getRow(1).font = { bold: true };
 
-  return Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
+  const arrayBuffer = await wb.xlsx.writeBuffer();
+  return Buffer.from(arrayBuffer);
 }

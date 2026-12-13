@@ -26,6 +26,7 @@ export function RagAssistantPage() {
   ]);
   const [prompt, setPrompt] = useState('');
   const [thinking, setThinking] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [indexOpen, setIndexOpen] = useState(false);
   const [newDoc, setNewDoc] = useState({
@@ -72,6 +73,8 @@ export function RagAssistantPage() {
 
   const handleIndexDoc = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     setError(null);
     try {
       const created = await ragService.indexDocument({
@@ -83,6 +86,8 @@ export function RagAssistantPage() {
       setNewDoc({ title: '', sourceType: 'company_jd' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to index document');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -267,10 +272,12 @@ export function RagAssistantPage() {
             </select>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setIndexOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setIndexOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Upload & Index</Button>
+            <Button type="submit" loading={saving} disabled={saving}>
+              Upload & Index
+            </Button>
           </div>
         </form>
       </Modal>

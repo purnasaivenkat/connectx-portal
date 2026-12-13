@@ -4,13 +4,15 @@ import type { Hackathon, HackathonStatus } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { hackathonsService } from '@/services/api';
 import { formatDate } from '@/utils/formatters';
-import { Badge, Button, Card, EmptyState, Modal, PageHeader } from '@/components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader } from '@/components/ui';
 
 export function HackathonsHubPage() {
   const { can } = useAuth();
   const [hackathons, setHackathons] = useState<Hackathon[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Hackathon | null>(null);
 
   const [form, setForm] = useState({
     title: '',
@@ -36,6 +38,8 @@ export function HackathonsHubPage() {
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     setError(null);
     try {
       const created = await hackathonsService.create({
@@ -47,6 +51,8 @@ export function HackathonsHubPage() {
       setCreateOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create hackathon');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -61,12 +67,17 @@ export function HackathonsHubPage() {
   };
 
   const handleDelete = async (id: string) => {
+    if (saving) return;
+    setSaving(true);
     setError(null);
     try {
       await hackathonsService.remove(id);
       setHackathons((prev) => prev.filter((h) => h.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete hackathon');
+    } finally {
+      setSaving(false);
+      setDeleteTarget(null);
     }
   };
 
@@ -153,7 +164,7 @@ export function HackathonsHubPage() {
                 )}
               </div>
 
-              <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl bg-uai-canvas p-3 text-xs">
+              <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-uai-canvas p-3 text-xs sm:grid-cols-3">
                 <div>
                   <p className="text-slate-500">Prize Pool</p>
                   <p className="mt-0.5 font-semibold text-uai-navy">{hack.prizePool}</p>
@@ -192,7 +203,8 @@ export function HackathonsHubPage() {
                   </select>
                   <button
                     type="button"
-                    onClick={() => void handleDelete(hack.id)}
+                    aria-label={`Delete hackathon ${hack.title}`}
+                    onClick={() => setDeleteTarget(hack)}
                     className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                     title="Delete hackathon"
                   >
@@ -222,7 +234,7 @@ export function HackathonsHubPage() {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Organizer</label>
               <input
@@ -241,7 +253,7 @@ export function HackathonsHubPage() {
               />
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Start Date</label>
               <input
@@ -270,7 +282,7 @@ export function HackathonsHubPage() {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Prize Pool</label>
               <input
@@ -308,13 +320,32 @@ export function HackathonsHubPage() {
             Includes Pre-Placement Offer (PPO) / Interview fast-track
           </label>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Create Hackathon</Button>
+            <Button type="submit" loading={saving} disabled={saving}>
+              Create Hackathon
+            </Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onClose={() => !saving && setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) void handleDelete(deleteTarget.id);
+        }}
+        title="Delete Hackathon"
+        message={
+          deleteTarget
+            ? `Delete "${deleteTarget.title}" and remove it from Student Portal Hackathons?`
+            : ''
+        }
+        confirmLabel="Delete Hackathon"
+        variant="danger"
+        loading={saving}
+      />
     </div>
   );
 }
