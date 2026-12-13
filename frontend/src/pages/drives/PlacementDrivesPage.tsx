@@ -1,8 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Briefcase, Calendar, CheckCircle2, Edit3, MapPin, Plus, Shield, Trash2 } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Briefcase, Calendar, CheckCircle2, Edit3, FolderOpen, MapPin, Plus, Shield, Trash2 } from 'lucide-react';
 import {
-  ACADEMIC_BATCHES,
   type BatchCohort,
   type Company,
   type DriveStatus,
@@ -11,20 +10,26 @@ import {
   type RecruitmentStage,
 } from '@/types';
 import { useAuth } from '@/context/AuthContext';
+import { useSystemConfig } from '@/context/SystemConfigContext';
 import { companiesService, drivesService } from '@/services/api';
 import { formatDate } from '@/utils/formatters';
 import { buildDefaultStages } from '@/utils/recruitmentStages';
-import { Badge, Button, Card, EmptyState, Modal, PageHeader } from '@/components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader } from '@/components/ui';
 import { RecruitmentStagesEditor } from '@/components/recruitment/RecruitmentStagesEditor';
 
 export function PlacementDrivesPage() {
   const { user, can } = useAuth();
+  const { batches, departments } = useSystemConfig();
   const [searchParams] = useSearchParams();
   const [drives, setDrives] = useState<PlacementDrive[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [statusFilter, setStatusFilter] = useState<DriveStatus | 'ALL'>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingDriveId, setEditingDriveId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<PlacementDrive | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const [companyMode, setCompanyMode] = useState<'existing' | 'new'>('new');
   const [form, setForm] = useState({
@@ -37,38 +42,42 @@ export function PlacementDrivesPage() {
     ctcDisplay: '12.0 LPA',
     ctcNumericLpa: 12,
     stipendDisplay: '',
-    location: 'Mumbai / Bengaluru',
+    location: '',
     workMode: 'hybrid' as 'onsite' | 'hybrid' | 'remote',
-    applicationDeadline: '2026-12-24',
-    driveDate: '2026-12-29',
+    applicationDeadline: new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10),
+    driveDate: new Date(Date.now() + 21 * 86400_000).toISOString().slice(0, 10),
     minCgpa: 7.0,
     maxBacklogs: 0,
-    minTenthPercent: 75,
-    minTwelfthPercent: 75,
-    allowedBatches: ['2023-2027'] as BatchCohort[],
+    minTenthPercent: undefined as number | undefined,
+    minTwelfthPercent: undefined as number | undefined,
+    allowedBatches: [] as BatchCohort[],
+    targetDepartment: 'ALL',
+    autoEnrollEligible: false,
     allowAlreadyPlaced: false,
     recruitmentStages: buildDefaultStages('draft'),
     description: '',
   });
 
   useEffect(() => {
-    Promise.all([drivesService.list(), companiesService.list()]).then(([dr, co]) => {
-      setDrives(dr);
-      setCompanies(co);
-      const paramCompanyId = searchParams.get('companyId');
-      if (co.length > 0) {
-        setCompanyMode('existing');
-        const targetId =
-          paramCompanyId && co.some((c) => c.id === paramCompanyId) ? paramCompanyId : co[0].id;
-        setForm((f) => ({ ...f, companyId: targetId }));
-        if (paramCompanyId) {
-          setEditingDriveId(null);
-          setModalOpen(true);
+    Promise.all([drivesService.list(), companiesService.list()])
+      .then(([dr, co]) => {
+        setDrives(dr);
+        setCompanies(co);
+        const paramCompanyId = searchParams.get('companyId');
+        if (co.length > 0) {
+          setCompanyMode('existing');
+          const targetId =
+            paramCompanyId && co.some((c) => c.id === paramCompanyId) ? paramCompanyId : co[0].id;
+          setForm((f) => ({ ...f, companyId: targetId }));
+          if (paramCompanyId) {
+            setEditingDriveId(null);
+            setModalOpen(true);
+          }
+        } else {
+          setCompanyMode('new');
         }
-      } else {
-        setCompanyMode('new');
-      }
-    });
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load placement drives'));
   }, [searchParams]);
 
   const openCreateModal = () => {
@@ -86,13 +95,15 @@ export function PlacementDrivesPage() {
       stipendDisplay: '',
       location: 'Mumbai / Bengaluru',
       workMode: 'hybrid',
-      applicationDeadline: '2026-12-24',
-      driveDate: '2026-12-29',
+      applicationDeadline: new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10),
+      driveDate: new Date(Date.now() + 21 * 86400_000).toISOString().slice(0, 10),
       minCgpa: 7.0,
       maxBacklogs: 0,
-      minTenthPercent: 75,
-      minTwelfthPercent: 75,
-      allowedBatches: ['2023-2027'],
+      minTenthPercent: 0,
+      minTwelfthPercent: 0,
+      allowedBatches: batches.length > 0 ? [batches[0]] : [],
+      targetDepartment: 'ALL',
+      autoEnrollEligible: false,
       allowAlreadyPlaced: false,
       recruitmentStages: buildDefaultStages('draft'),
       description: '',
@@ -119,9 +130,11 @@ export function PlacementDrivesPage() {
       driveDate: drive.driveDate,
       minCgpa: drive.eligibility.minCgpa,
       maxBacklogs: drive.eligibility.maxBacklogs,
-      minTenthPercent: drive.eligibility.minTenthPercent ?? 75,
-      minTwelfthPercent: drive.eligibility.minTwelfthPercent ?? 75,
+      minTenthPercent: drive.eligibility.minTenthPercent,
+      minTwelfthPercent: drive.eligibility.minTwelfthPercent,
       allowedBatches: drive.eligibility.allowedBatches,
+      targetDepartment: drive.eligibility.targetDepartment ?? 'ALL',
+      autoEnrollEligible: Boolean(drive.eligibility.autoEnrollEligible),
       allowAlreadyPlaced: drive.eligibility.allowAlreadyPlaced,
       recruitmentStages: structuredClone(drive.recruitmentStages),
       description: drive.description,
@@ -140,18 +153,69 @@ export function PlacementDrivesPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setError(null);
+    setSaving(true);
 
-    const eligibilityPayload = {
-      minCgpa: form.minCgpa,
-      maxBacklogs: form.maxBacklogs,
-      minTenthPercent: form.minTenthPercent,
-      minTwelfthPercent: form.minTwelfthPercent,
-      allowedBatches: form.allowedBatches.length ? form.allowedBatches : (['2023-2027'] as BatchCohort[]),
-      allowAlreadyPlaced: form.allowAlreadyPlaced,
-    };
+    try {
+      const eligibilityPayload = {
+        minCgpa: form.minCgpa,
+        maxBacklogs: form.maxBacklogs,
+        minTenthPercent: form.minTenthPercent,
+        minTwelfthPercent: form.minTwelfthPercent,
+        allowedBatches: form.allowedBatches,
+        targetDepartment: form.targetDepartment || 'ALL',
+        autoEnrollEligible: form.autoEnrollEligible,
+        allowAlreadyPlaced: form.allowAlreadyPlaced,
+      };
 
-    if (editingDriveId) {
-      const updated = await drivesService.update(editingDriveId, {
+      if (editingDriveId) {
+        const updated = await drivesService.update(editingDriveId, {
+          title: form.title,
+          roleName: form.roleName,
+          driveType: form.driveType,
+          ctcDisplay: form.ctcDisplay,
+          ctcNumericLpa: form.ctcNumericLpa,
+          stipendDisplay: form.stipendDisplay.trim() || undefined,
+          location: form.location,
+          workMode: form.workMode,
+          applicationDeadline: form.applicationDeadline,
+          driveDate: form.driveDate,
+          eligibility: eligibilityPayload,
+          recruitmentStages: form.recruitmentStages,
+          description: form.description,
+        });
+        setDrives((prev) => prev.map((d) => (d.id === editingDriveId ? updated : d)));
+        setModalOpen(false);
+        setEditingDriveId(null);
+        return;
+      }
+
+      let targetCompanyId = form.companyId;
+      let targetCompanyName = companies.find((c) => c.id === form.companyId)?.name ?? '';
+
+      if (companyMode === 'new' || !targetCompanyId) {
+        const createdCompany = await companiesService.create({
+          name: form.newCompanyName.trim(),
+          industry: form.newCompanyIndustry.trim() || 'Technology',
+          tier: form.ctcNumericLpa >= 18 ? 'super_dream' : form.ctcNumericLpa >= 12 ? 'dream' : 'core',
+          website: '',
+          hqLocation: form.location,
+          hrContactName: 'Placement HR Contact',
+          hrContactEmail: '',
+          hrContactPhone: '',
+          mouSigned: true,
+          status: 'active',
+          avgCtcLpa: form.ctcNumericLpa,
+        });
+        setCompanies((prev) => [createdCompany, ...prev]);
+        targetCompanyId = createdCompany.id;
+        targetCompanyName = createdCompany.name;
+      }
+
+      const created = await drivesService.create({
+        companyId: targetCompanyId,
+        companyName: targetCompanyName,
         title: form.title,
         roleName: form.roleName,
         driveType: form.driveType,
@@ -160,72 +224,45 @@ export function PlacementDrivesPage() {
         stipendDisplay: form.stipendDisplay.trim() || undefined,
         location: form.location,
         workMode: form.workMode,
+        status: can('drives:publish') ? 'open' : 'draft',
         applicationDeadline: form.applicationDeadline,
         driveDate: form.driveDate,
         eligibility: eligibilityPayload,
         recruitmentStages: form.recruitmentStages,
         description: form.description,
+        createdBy: user?.fullName ?? 'Admin',
       });
-      setDrives((prev) => prev.map((d) => (d.id === editingDriveId ? updated : d)));
+
+      setDrives((prev) => [created, ...prev]);
       setModalOpen(false);
-      setEditingDriveId(null);
-      return;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save placement drive slot');
+    } finally {
+      setSaving(false);
     }
-
-    let targetCompanyId = form.companyId;
-    let targetCompanyName = companies.find((c) => c.id === form.companyId)?.name ?? '';
-
-    if (companyMode === 'new' || !targetCompanyId) {
-      const createdCompany = await companiesService.create({
-        name: form.newCompanyName.trim(),
-        industry: form.newCompanyIndustry.trim() || 'Technology',
-        tier: form.ctcNumericLpa >= 18 ? 'super_dream' : form.ctcNumericLpa >= 12 ? 'dream' : 'core',
-        website: 'https://example.com',
-        hqLocation: form.location,
-        hrContactName: 'HR Team',
-        hrContactEmail: 'hr@company.com',
-        hrContactPhone: '—',
-        mouSigned: true,
-        status: 'active',
-        avgCtcLpa: form.ctcNumericLpa,
-      });
-      setCompanies((prev) => [createdCompany, ...prev]);
-      targetCompanyId = createdCompany.id;
-      targetCompanyName = createdCompany.name;
-    }
-
-    const created = await drivesService.create({
-      companyId: targetCompanyId,
-      companyName: targetCompanyName,
-      title: form.title,
-      roleName: form.roleName,
-      driveType: form.driveType,
-      ctcDisplay: form.ctcDisplay,
-      ctcNumericLpa: form.ctcNumericLpa,
-      stipendDisplay: form.stipendDisplay.trim() || undefined,
-      location: form.location,
-      workMode: form.workMode,
-      status: can('drives:publish') ? 'open' : 'draft',
-      applicationDeadline: form.applicationDeadline,
-      driveDate: form.driveDate,
-      eligibility: eligibilityPayload,
-      recruitmentStages: form.recruitmentStages,
-      description: form.description,
-      createdBy: user?.fullName ?? 'Admin',
-    });
-
-    setDrives((prev) => [created, ...prev]);
-    setModalOpen(false);
   };
 
   const handleStatusChange = async (id: string, status: DriveStatus) => {
-    const updated = await drivesService.updateStatus(id, status);
-    setDrives((prev) => prev.map((d) => (d.id === id ? updated : d)));
+    try {
+      const updated = await drivesService.updateStatus(id, status);
+      setDrives((prev) => prev.map((d) => (d.id === id ? updated : d)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update status');
+    }
   };
 
-  const handleDelete = async (id: string) => {
-    await drivesService.remove(id);
-    setDrives((prev) => prev.filter((d) => d.id !== id));
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await drivesService.remove(deleteTarget.id);
+      setDrives((prev) => prev.filter((d) => d.id !== deleteTarget.id));
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete drive slot');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const statusBadge = (status: DriveStatus) => {
@@ -260,6 +297,12 @@ export function PlacementDrivesPage() {
           )
         }
       />
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+          {error}
+        </div>
+      )}
 
       {/* Status Filter Pills */}
       <div className="flex flex-wrap gap-2">
@@ -358,7 +401,12 @@ export function PlacementDrivesPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link to={`/drives/${drive.id}`}>
+                      <Button size="sm">
+                        <FolderOpen className="h-3.5 w-3.5" /> Open Slot Workspace
+                      </Button>
+                    </Link>
                     {can('drives:write') && (
                       <Button variant="outline" size="sm" onClick={() => openEditModal(drive)}>
                         <Edit3 className="h-3.5 w-3.5" /> Edit
@@ -394,9 +442,10 @@ export function PlacementDrivesPage() {
                     {can('drives:write') && (
                       <button
                         type="button"
-                        onClick={() => void handleDelete(drive.id)}
+                        onClick={() => setDeleteTarget(drive)}
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                         title="Delete drive"
+                        aria-label={`Delete ${drive.title}`}
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -663,9 +712,11 @@ export function PlacementDrivesPage() {
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">Allowed Year Batches</label>
+            <label className="mb-1.5 block text-xs font-medium text-slate-700">
+              Allowed Cohorts / Batches (from Admin Settings)
+            </label>
             <div className="flex flex-wrap gap-2">
-              {ACADEMIC_BATCHES.map((b) => (
+              {batches.map((b) => (
                 <button
                   key={b}
                   type="button"
@@ -681,6 +732,31 @@ export function PlacementDrivesPage() {
               ))}
             </div>
           </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Target Department Filter</label>
+            <select
+              value={form.targetDepartment}
+              onChange={(e) => setForm({ ...form, targetDepartment: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="ALL">All Departments</option>
+              {departments.map((dept) => (
+                <option key={dept} value={dept}>
+                  {dept}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={form.autoEnrollEligible}
+              onChange={(e) => setForm({ ...form, autoEnrollEligible: e.target.checked })}
+            />
+            Auto-enroll all eligible students from selected cohorts/department into Round 1
+          </label>
 
           <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
             <input
@@ -712,13 +788,23 @@ export function PlacementDrivesPage() {
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">{editingDriveId ? 'Save Changes' : 'Create Drive'}</Button>
+            <Button type="submit" loading={saving}>{editingDriveId ? 'Save Changes' : 'Create Drive'}</Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteConfirm}
+        loading={deleting}
+        title="Delete Placement Drive Slot"
+        message={`Delete "${deleteTarget?.title ?? ''}" and all enrolled student applications? This cannot be undone.`}
+        confirmLabel="Delete Drive"
+      />
     </div>
   );
 }

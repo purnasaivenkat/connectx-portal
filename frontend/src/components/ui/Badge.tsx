@@ -4,12 +4,12 @@ import { cn } from '@/utils/cn';
 export type BadgeVariant = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'violet';
 
 const VARIANT_CLASSES: Record<BadgeVariant, string> = {
-  neutral: 'bg-uai-canvas text-slate-700 border-slate-200',
-  info: 'bg-uai-royal-tint text-uai-royal border-uai-royal/25',
-  success: 'bg-uai-green-tint text-uai-green-dark border-uai-green/40',
+  neutral: 'bg-slate-50 text-slate-700 border-slate-200',
+  info: 'bg-blue-50 text-blue-700 border-blue-200',
+  success: 'bg-blue-50 text-[#0B1E3D] border-blue-200',
   warning: 'bg-amber-50 text-amber-800 border-amber-200',
   danger: 'bg-rose-50 text-rose-700 border-rose-200',
-  violet: 'bg-uai-navy/8 text-uai-navy border-uai-navy/20',
+  violet: 'bg-[#0B1E3D]/8 text-[#0B1E3D] border-[#0B1E3D]/20',
 };
 
 export function Badge({

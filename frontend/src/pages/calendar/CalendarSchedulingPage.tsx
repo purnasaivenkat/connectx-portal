@@ -1,54 +1,74 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CalendarDays, Clock, MapPin, Plus, Users } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Clock, MapPin, Plus, Users } from 'lucide-react';
 import type { CalendarEvent, CalendarEventType } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { calendarService } from '@/services/api';
 import { Badge, Button, Card, CardHeader, Modal, PageHeader } from '@/components/ui';
 
-const DECEMBER_DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
-
 export function CalendarSchedulingPage() {
   const { can } = useAuth();
   const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<CalendarEventType | 'ALL'>('ALL');
   const [createOpen, setCreateOpen] = useState(false);
+  const [cursor, setCursor] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
 
-  const [form, setForm] = useState({
+    const today = new Date();
+    const todayLocal = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+      today.getDate()
+    ).padStart(2, '0')}`;
+    const [form, setForm] = useState({
     title: '',
     eventType: 'technical_interview' as CalendarEventType,
     companyName: '',
-    date: '2026-12-16',
+    date: todayLocal,
     startTime: '10:00',
     endTime: '12:00',
-    locationOrLink: 'Placement Block - Room C',
-    panelMembersText: 'HR Lead, Technical Architect',
-    assignedStudentsCount: 15,
+    locationOrLink: '',
+    panelMembersText: '',
+    assignedStudentsCount: 0,
   });
 
   useEffect(() => {
-    calendarService.listEvents().then(setEvents);
+    calendarService
+      .listEvents()
+      .then(setEvents)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load calendar events'));
   }, []);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    const created = await calendarService.createEvent({
-      title: form.title,
-      eventType: form.eventType,
-      companyName: form.companyName || undefined,
-      date: form.date,
-      startTime: form.startTime,
-      endTime: form.endTime,
-      locationOrLink: form.locationOrLink,
-      panelMembers: form.panelMembersText.split(',').map((s) => s.trim()).filter(Boolean),
-      assignedStudentsCount: form.assignedStudentsCount,
-    });
-    setEvents((prev) => [...prev, created]);
-    setCreateOpen(false);
+    setError(null);
+    try {
+      const created = await calendarService.createEvent({
+        title: form.title,
+        eventType: form.eventType,
+        companyName: form.companyName || undefined,
+        date: form.date,
+        startTime: form.startTime,
+        endTime: form.endTime,
+        locationOrLink: form.locationOrLink,
+        panelMembers: form.panelMembersText.split(',').map((s) => s.trim()).filter(Boolean),
+        assignedStudentsCount: form.assignedStudentsCount,
+      });
+      setEvents((prev) => [...prev, created]);
+      setCreateOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create event');
+    }
   };
 
   const handleStatusChange = async (id: string, status: CalendarEvent['status']) => {
-    const updated = await calendarService.updateEventStatus(id, status);
-    setEvents((prev) => prev.map((e) => (e.id === id ? updated : e)));
+    setError(null);
+    try {
+      const updated = await calendarService.updateEventStatus(id, status);
+      setEvents((prev) => prev.map((e) => (e.id === id ? updated : e)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update event status');
+    }
   };
 
   const eventTypeBadge = (t: CalendarEventType) => {
@@ -86,13 +106,51 @@ export function CalendarSchedulingPage() {
         }
       />
 
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Monthly Calendar Grid (Dec 2026) */}
+        {/* Dynamic Monthly Calendar Grid */}
         <Card className="p-5 lg:col-span-2">
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CalendarDays className="h-5 w-5 text-uai-royal" />
-              <h2 className="text-sm font-bold text-uai-navy">December 2026 — Placement Calendar</h2>
+              <h2 className="text-sm font-bold text-uai-navy">
+                {new Date(cursor.year, cursor.month, 1).toLocaleDateString('en-IN', {
+                  month: 'long',
+                  year: 'numeric',
+                })}{' '}
+                — Placement Calendar
+              </h2>
+              <div className="ml-2 flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCursor((c) =>
+                      c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 }
+                    )
+                  }
+                  className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-uai-canvas cursor-pointer"
+                  aria-label="Previous month"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCursor((c) =>
+                      c.month === 11 ? { year: c.year + 1, month: 0 } : { year: c.year, month: c.month + 1 }
+                    )
+                  }
+                  className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-uai-canvas cursor-pointer"
+                  aria-label="Next month"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
             <select
               value={typeFilter}
@@ -109,6 +167,8 @@ export function CalendarSchedulingPage() {
             </select>
           </div>
 
+          <div className="overflow-x-auto">
+          <div className="min-w-[520px]">
           <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold text-slate-500">
             {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
               <div key={d} className="py-1.5">
@@ -118,48 +178,59 @@ export function CalendarSchedulingPage() {
           </div>
 
           <div className="grid grid-cols-7 gap-1.5">
-            {/* Dec 1, 2026 is Tuesday -> 1 leading spacer cell */}
-            <div className="min-h-20 rounded-lg bg-uai-canvas/60" />
-            {DECEMBER_DAYS.map((day) => {
-              const dateKey = `2026-12-${String(day).padStart(2, '0')}`;
-              const dayEvents = filteredEvents.filter((e) => e.date === dateKey);
-              const isToday = day === 9;
-              return (
-                <button
-                  type="button"
-                  key={day}
-                  onClick={() => {
-                    if (!can('calendar:write')) return;
-                    setForm((prev) => ({ ...prev, date: dateKey }));
-                    setCreateOpen(true);
-                  }}
-                  className={`min-h-20 rounded-lg border p-1.5 text-left transition cursor-pointer ${
-                    isToday
-                      ? 'border-uai-royal bg-uai-royal-tint/45'
-                      : 'border-uai-border bg-white hover:border-uai-royal/50 hover:bg-uai-royal-tint/20'
-                  }`}
-                >
-                  <span
-                    className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold ${
-                      isToday ? 'bg-uai-royal text-white' : 'text-uai-navy'
+            {Array.from({ length: (new Date(cursor.year, cursor.month, 1).getDay() + 6) % 7 }).map((_, idx) => (
+              <div key={`pad-${idx}`} className="min-h-20 rounded-lg bg-uai-canvas/60" />
+            ))}
+            {Array.from({ length: new Date(cursor.year, cursor.month + 1, 0).getDate() }, (_, i) => i + 1).map(
+              (day) => {
+                const dateKey = `${cursor.year}-${String(cursor.month + 1).padStart(2, '0')}-${String(
+                  day
+                ).padStart(2, '0')}`;
+                const dayEvents = filteredEvents.filter((e) => e.date === dateKey);
+                const now = new Date();
+                const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+                  now.getDate()
+                ).padStart(2, '0')}`;
+                const isToday = dateKey === todayLocal;
+                return (
+                  <button
+                    type="button"
+                    key={dateKey}
+                    onClick={() => {
+                      if (!can('calendar:write')) return;
+                      setForm((prev) => ({ ...prev, date: dateKey }));
+                      setCreateOpen(true);
+                    }}
+                    className={`min-h-20 rounded-lg border p-1.5 text-left transition cursor-pointer ${
+                      isToday
+                        ? 'border-uai-royal bg-uai-royal-tint/45'
+                        : 'border-uai-border bg-white hover:border-uai-royal/50 hover:bg-uai-royal-tint/20'
                     }`}
                   >
-                    {day}
-                  </span>
-                  <div className="mt-1 space-y-1">
-                    {dayEvents.map((ev) => (
-                      <div
-                        key={ev.id}
-                        title={`${ev.title} (${ev.startTime})`}
-                        className="truncate rounded bg-uai-royal-tint px-1.5 py-0.5 text-[10px] font-medium text-uai-navy"
-                      >
-                        {ev.startTime} {ev.companyName ?? ev.title}
-                      </div>
-                    ))}
-                  </div>
-                </button>
-              );
-            })}
+                    <span
+                      className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold ${
+                        isToday ? 'bg-uai-royal text-white' : 'text-uai-navy'
+                      }`}
+                    >
+                      {day}
+                    </span>
+                    <div className="mt-1 space-y-1">
+                      {dayEvents.map((ev) => (
+                        <div
+                          key={ev.id}
+                          title={`${ev.title} (${ev.startTime})`}
+                          className="truncate rounded bg-uai-royal-tint px-1.5 py-0.5 text-[10px] font-medium text-uai-navy"
+                        >
+                          {ev.startTime} {ev.companyName ?? ev.title}
+                        </div>
+                      ))}
+                    </div>
+                  </button>
+                );
+              }
+            )}
+          </div>
+          </div>
           </div>
         </Card>
 

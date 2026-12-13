@@ -6,11 +6,11 @@ type ButtonSize = 'sm' | 'md' | 'lg';
 
 const VARIANT_STYLES: Record<ButtonVariant, string> = {
   primary:
-    'bg-gradient-to-r from-[#6EA428] to-[#1652A3] text-white hover:from-[#5E8F20] hover:to-[#114184] shadow-xs border-transparent',
-  secondary: 'bg-uai-navy text-white hover:bg-uai-navy-deep shadow-xs border-transparent',
-  outline: 'bg-white text-uai-royal border-uai-royal/45 hover:border-uai-royal hover:bg-uai-royal-tint/65',
-  ghost: 'bg-transparent text-uai-navy/80 border-transparent hover:bg-uai-royal-tint/50 hover:text-uai-navy',
-  danger: 'bg-rose-600 text-white hover:bg-rose-700 shadow-xs border-transparent',
+    'bg-[#1D4ED8] text-white hover:bg-[#1E40AF] shadow-2xs border-transparent',
+  secondary: 'bg-[#0B1E3D] text-white hover:bg-[#07142B] shadow-2xs border-transparent',
+  outline: 'bg-white text-[#1D4ED8] border-[#CBD5E1] hover:border-[#1D4ED8] hover:bg-[#EFF6FF]',
+  ghost: 'bg-transparent text-[#0B1E3D]/80 border-transparent hover:bg-[#EFF6FF] hover:text-[#0B1E3D]',
+  danger: 'bg-rose-600 text-white hover:bg-rose-700 shadow-2xs border-transparent',
 };
 
 const SIZE_STYLES: Record<ButtonSize, string> = {
@@ -23,6 +23,7 @@ export function Button({
   children,
   variant = 'primary',
   size = 'md',
+  loading = false,
   className,
   disabled,
   ...props
@@ -30,10 +31,11 @@ export function Button({
   children: ReactNode;
   variant?: ButtonVariant;
   size?: ButtonSize;
+  loading?: boolean;
 }) {
   return (
     <button
-      disabled={disabled}
+      disabled={disabled || loading}
       className={cn(
         'inline-flex items-center justify-center gap-2 rounded-lg border font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-uai-royal/30 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
         VARIANT_STYLES[variant],
@@ -42,6 +44,12 @@ export function Button({
       )}
       {...props}
     >
+      {loading && (
+        <span
+          aria-hidden="true"
+          className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+        />
+      )}
       {children}
     </button>
   );

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { AuthSession, AuthUser, LoginCredentials, Permission, RegisterCredentials, UserRole } from '@/types';
 import { hasPermission } from '@/rbac/permissions';
 import { authService } from '@/services/api';
+import { subscribeSessionChanges } from '@/services/api/apiClient';
 
 interface AuthContextValue {
   session: AuthSession | null;
@@ -11,6 +12,7 @@ interface AuthContextValue {
   register: (credentials: RegisterCredentials) => Promise<void>;
   logout: () => Promise<void>;
   switchDemoRole: (role: UserRole) => Promise<void>;
+  refreshSessionUser: () => Promise<void>;
   can: (permission: Permission) => boolean;
 }
 
@@ -22,6 +24,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    const unsubscribe = subscribeSessionChanges((next) => {
+      if (active) setSession(next);
+    });
     authService
       .getCurrentSession()
       .then((restored) => {
@@ -32,6 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -55,8 +61,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(nextSession);
   }, []);
 
+  const refreshSessionUser = useCallback(async () => {
+    const restored = await authService.getCurrentSession();
+    setSession(restored);
+  }, []);
+
   const can = useCallback(
-    (permission: Permission) => hasPermission(session?.user.role, permission),
+    (permission: Permission) =>
+      hasPermission(session?.user.role, permission, session?.user.permissionOverrides),
     [session]
   );
 
@@ -70,6 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         register,
         logout,
         switchDemoRole,
+        refreshSessionUser,
         can,
       }}
     >

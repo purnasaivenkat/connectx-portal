@@ -19,12 +19,24 @@ export interface StudentRecord {
   email: string;
   phone: string;
   batch: BatchCohort;
+  department?: string;
+  branch?: string;
+  section?: string;
+  degree?: string;
+  university?: string;
   cgpa: number;
   activeBacklogs: number;
   tenthPercent: number;
   twelfthPercent: number;
   skills: string[];
+  projectsCount?: number;
+  certificationsCount?: number;
+  linkedinUrl?: string;
+  githubUrl?: string;
+  customFields?: Record<string, unknown>;
+  profilePicUrl?: string;
   resumeUrl?: string;
+  resumeStoragePath?: string;
   resumeUpdatedAt?: string;
   verificationStatus: VerificationStatus;
   placementStatus: PlacementStatus;
@@ -69,9 +81,66 @@ export interface EligibilityCriteria {
   minCgpa: number;
   maxBacklogs: number;
   allowedBatches: BatchCohort[];
+  targetDepartment?: string;
+  autoEnrollEligible?: boolean;
   minTenthPercent?: number;
   minTwelfthPercent?: number;
   allowAlreadyPlaced: boolean;
+}
+
+export interface StudentProfileFieldDef {
+  key: string;
+  label: string;
+  section: string;
+  fieldType: 'url' | 'text' | 'number';
+  placeholder?: string;
+  required: boolean;
+  enabled: boolean;
+  isCore?: boolean;
+}
+
+export interface BrandingConfig {
+  shortName: string;
+  fullName: string;
+  subtitle: string;
+  logoUrl: string;
+}
+
+export interface EmailPreferencesConfig {
+  deliveryMode: 'immediate' | 'hybrid' | 'daily_digest';
+  digestHour: number;
+  digestEnabled: boolean;
+}
+
+export interface RegistrationKeyRule {
+  id: string;
+  code: string;
+  label: string;
+  batch: string;
+  department: string;
+  degree: string;
+  university: string;
+  section?: string;
+  active: boolean;
+  createdAt?: string;
+}
+
+export interface RegistrationConfig {
+  enabled: boolean;
+  secretCode: string;
+  keys: RegistrationKeyRule[];
+}
+
+export interface SystemStructureConfig {
+  batches: string[];
+  departments: string[];
+  designations: string[];
+  studentProfileFields: StudentProfileFieldDef[];
+  branding: BrandingConfig;
+  emailPreferences?: EmailPreferencesConfig;
+  academicCycle?: string;
+  institutionName?: string;
+  registrationCodeRequired?: boolean;
 }
 
 export interface PlacementDrive {
@@ -127,6 +196,7 @@ export interface Application {
   eligibilityPassed: boolean;
   eligibilityFailReason?: string;
   resumeVersionUrl?: string;
+  resumeSource?: 'default_profile' | 'slot_custom';
   appliedAt: string;
   updatedAt: string;
 }
@@ -203,6 +273,10 @@ export interface CandidatePipelineItem {
   studentName: string;
   studentRollNumber: string;
   studentBatch: BatchCohort;
+  studentEmail?: string;
+  studentCgpa?: number;
+  studentActiveBacklogs?: number;
+  studentSkills?: string[];
   currentStageId: string;
   currentStageName: string;
   stageStatus: CandidateStageStatus;
@@ -228,14 +302,34 @@ export interface Hackathon {
   mode: 'online' | 'offline' | 'hybrid';
   status: HackathonStatus;
   startDate: string;
+  startTime?: string;
   endDate: string;
+  endTime?: string;
   registrationDeadline: string;
   maxTeamSize: number;
   prizePool: string;
   ppoOpportunity: boolean;
+  autoDeleteOnClose?: boolean;
   registeredTeamsCount: number;
   tracks: string[];
   description: string;
+  imageUrl?: string;
+  externalLink?: string;
+}
+
+export interface Achievement {
+  id: string;
+  title: string;
+  studentName: string;
+  studentRollNumber: string;
+  batch: string;
+  category: string;
+  badgeLabel: string;
+  description: string;
+  imageUrl?: string;
+  awardedDate: string;
+  isFeatured: boolean;
+  createdAt: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -258,6 +352,9 @@ export interface PlacementGuideline {
   isPublishedToStudents: boolean;
   indexedInRag: boolean;
   attachmentFileName?: string;
+  attachmentStoragePath?: string;
+  attachmentUrl?: string;
+  attachmentUpdatedAt?: string;
   updatedBy: string;
   updatedAt: string;
 }
@@ -299,6 +396,7 @@ export interface RagChatMessage {
 export type EmailCampaignStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed';
 
 export type EmailTriggerEvent =
+  | 'new_opportunity'
   | 'application_submitted'
   | 'eligibility_evaluated'
   | 'shortlisted'
@@ -310,9 +408,19 @@ export type EmailTriggerEvent =
   | 'selected'
   | 'offer_released'
   | 'offer_accepted'
-  | 'offer_declined';
+  | 'offer_declined'
+  | 'campaign_broadcast';
 
-export type EmailLogStatus = 'queued' | 'sent' | 'failed' | 'skipped_rule_disabled';
+export interface EmailTransportStatus {
+  provider: 'smtp' | 'resend' | 'log';
+  configured: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string | null;
+  fromAddress: string;
+}
+
+export type EmailLogStatus = 'queued' | 'digest_pending' | 'sent' | 'failed' | 'skipped_rule_disabled';
 
 export interface EmailTemplate {
   id: string;
@@ -358,6 +466,10 @@ export interface EmailLogEntry {
   bodyRendered: string;
   status: EmailLogStatus;
   providerMessageId?: string;
+  errorMessage?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  sentAt?: string;
   createdAt: string;
 }
 
@@ -367,6 +479,10 @@ export interface EmailCampaign {
   templateId: string;
   templateName: string;
   audienceLabel: string;
+  batchFilter?: string;
+  driveId?: string;
+  customSubject?: string;
+  customBody?: string;
   recipientCount: number;
   deliveredCount: number;
   openRatePercent: number;
@@ -386,6 +502,7 @@ export interface CalendarEvent {
   title: string;
   eventType: CalendarEventType;
   driveId?: string;
+  stageId?: string;
   companyName?: string;
   date: string; // YYYY-MM-DD
   startTime: string; // HH:mm
@@ -422,11 +539,19 @@ export interface AnalyticsOverview {
   activeDrivesCount: number;
   partnerCompaniesCount: number;
   avgPackageLpa: number;
+  medianPackageLpa?: number;
   highestPackageLpa: number;
   totalOffersReleased: number;
   batchMetrics: BatchPlacementMetric[];
   monthlyTrends: MonthlyTrendPoint[];
   ctcDistribution: { range: string; count: number }[];
+  companyFunnel?: Array<{
+    companyName: string;
+    tier: string;
+    drivesCount: number;
+    applicantsCount: number;
+    offersCount: number;
+  }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -452,4 +577,52 @@ export interface AuditLogEntry {
   action: string;
   targetResource: string;
   timestamp: string;
+}
+
+// ---------------------------------------------------------------------------
+// 13. Slot-Centric Workspace & Student Self-Service Entities
+// ---------------------------------------------------------------------------
+export interface SlotEvaluatedStudent {
+  student: StudentRecord;
+  eligible: boolean;
+  failReasons: string[];
+  applicationId: string | null;
+  applicationStatus: ApplicationStatus | null;
+  resumeVersionUrl?: string | null;
+  resumeSource?: 'default_profile' | 'slot_custom';
+  inPipeline: boolean;
+  pipelineId: string | null;
+  currentStageName: string | null;
+  stageStatus: CandidateStageStatus | null;
+  overallStatus: OverallSelectionStatus | null;
+}
+
+export interface DriveSlotWorkspace {
+  drive: PlacementDrive;
+  eligibleStudents: SlotEvaluatedStudent[];
+  applications: Application[];
+  pipeline: CandidatePipelineItem[];
+  events: CalendarEvent[];
+}
+
+export interface StudentNotification {
+  id: string;
+  title: string;
+  message: string;
+  category: string;
+  driveId?: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface HackathonRegistration {
+  id: string;
+  hackathonId: string;
+  leaderStudentId: string;
+  teamName: string;
+  track?: string;
+  memberEmails: string[];
+  submissionUrl?: string;
+  status: string;
+  createdAt: string;
 }

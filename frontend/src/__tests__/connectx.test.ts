@@ -8,7 +8,7 @@ import {
   emailsService,
   recruitmentService,
 } from '@/services/api';
-import { apiRequest, ApiClientError } from '@/services/api/apiClient';
+import { apiRequest, API_CONFIG, ApiClientError } from '@/services/api/apiClient';
 import {
   createStageDraft,
   isEliminatedStatus,
@@ -17,6 +17,7 @@ import {
 import { renderEmailTemplate } from '@/utils/emailAutomation';
 
 beforeEach(() => {
+  API_CONFIG.useMockApi = true;
   mockStore.companies = [];
   mockStore.drives = [];
   mockStore.applications = [];
@@ -173,7 +174,7 @@ describe('Event-driven email automation', () => {
     if (queuedReject) {
       const approved = await emailsService.approveQueuedLog(queuedReject.id);
       expect(approved.status).toBe('sent');
-      expect(approved.providerMessageId).toMatch(/^re_/);
+      expect(approved.providerMessageId).toMatch(/^(re_|msg_)/);
     }
   });
 });

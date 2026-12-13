@@ -42,14 +42,24 @@ export type Permission =
   | 'settings:read'
   | 'settings:write';
 
+export interface PermissionOverrides {
+  grant?: string[];
+  revoke?: string[];
+}
+
 export interface AuthUser {
   id: string;
   email: string;
+  prefix?: string;
   fullName: string;
   role: UserRole;
   department?: string;
   designation?: string;
   avatarInitials: string;
+  profilePicUrl?: string;
+  isActive?: boolean;
+  permissionOverrides?: PermissionOverrides;
+  tokenVersion?: number;
   lastLoginAt: string;
 }
 
@@ -71,6 +81,10 @@ export interface RegisterCredentials {
   password: string;
   rollNumber?: string;
   batch?: string;
+  department?: string;
+  branch?: string;
+  phone?: string;
+  secretCode?: string;
 }
 
 export interface RoleDefinition {

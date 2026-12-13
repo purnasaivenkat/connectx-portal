@@ -27,13 +27,18 @@ import {
 } from '@/services/api';
 import { formatDate, formatDateTime } from '@/utils/formatters';
 import { Badge, Button, Card, CardHeader, PageHeader, StatCard } from '@/components/ui';
+import { useAuth } from '@/context/AuthContext';
+import { useSystemConfig } from '@/context/SystemConfigContext';
 
 export function DashboardPage() {
+  const { can } = useAuth();
+  const { academicCycle } = useSystemConfig();
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
   const [drives, setDrives] = useState<PlacementDrive[]>([]);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [pendingStudents, setPendingStudents] = useState<StudentRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -41,15 +46,17 @@ export function DashboardPage() {
       drivesService.list(),
       calendarService.listEvents(),
       studentsService.list({ verificationStatus: 'pending' }),
-      settingsService.getAuditLogs(),
-    ]).then(([an, dr, ev, st, al]) => {
-      setAnalytics(an);
-      setDrives(dr);
-      setEvents(ev);
-      setPendingStudents(st);
-      setAuditLogs(al);
-    });
-  }, []);
+      can('settings:read') ? settingsService.getAuditLogs() : Promise.resolve([]),
+    ])
+      .then(([an, dr, ev, st, al]) => {
+        setAnalytics(an);
+        setDrives(dr);
+        setEvents(ev);
+        setPendingStudents(st);
+        setAuditLogs(al);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load dashboard overview'));
+  }, [can]);
 
   const activeDrives = drives.filter((d) => d.status === 'open' || d.status === 'ongoing');
 
@@ -81,6 +88,12 @@ export function DashboardPage() {
           </>
         }
       />
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+          {error}
+        </div>
+      )}
 
       {/* Top KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -217,7 +230,7 @@ export function DashboardPage() {
         <Card>
           <CardHeader
             title="Batch-wise Placement Progress"
-            subtitle="Academic cycle 2026-27"
+            subtitle={`Academic cycle ${academicCycle}`}
             action={
               <Link to="/analytics" className="inline-flex items-center gap-1 text-xs font-semibold text-uai-royal hover:text-uai-royal-hover">
                 Full Report <ArrowUpRight className="h-3.5 w-3.5" />
@@ -285,7 +298,7 @@ export function DashboardPage() {
           <div>
             <p className="text-sm font-semibold text-white">Admin Operations Quick Launch</p>
             <p className="mt-0.5 text-xs text-slate-200/85">
-              Jump directly to candidate pipeline stages, Resend email blasts, or AI RAG policy queries.
+              Jump directly to candidate pipeline stages, automated email blasts, or AI RAG policy queries.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">

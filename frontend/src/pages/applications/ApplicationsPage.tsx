@@ -1,21 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, Download, Filter, Plus, XCircle } from 'lucide-react';
 import {
-  ACADEMIC_BATCHES,
   type Application,
   type ApplicationStatus,
   type BatchCohort,
   type PlacementDrive,
 } from '@/types';
 import { useAuth } from '@/context/AuthContext';
+import { useSystemConfig } from '@/context/SystemConfigContext';
 import { applicationsService, drivesService } from '@/services/api';
 import { exportToCsv, formatDate } from '@/utils/formatters';
 import { Badge, Button, Card, EmptyState, Modal, PageHeader } from '@/components/ui';
 
 export function ApplicationsPage() {
   const { can } = useAuth();
+  const { batches } = useSystemConfig();
   const [applications, setApplications] = useState<Application[]>([]);
   const [drives, setDrives] = useState<PlacementDrive[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [driveFilter, setDriveFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | 'ALL'>('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -27,22 +29,30 @@ export function ApplicationsPage() {
     customDriveTitle: '',
     studentName: '',
     studentRollNumber: '',
-    studentBatch: '2023-2027' as BatchCohort,
+    studentBatch: (batches[0] || '1st Year') as BatchCohort,
     studentCgpa: 8.0,
     activeBacklogs: 0,
   });
 
   useEffect(() => {
-    drivesService.list().then((dr) => {
-      setDrives(dr);
-      if (dr[0]) setForm((f) => ({ ...f, driveId: dr[0].id }));
-    });
+    drivesService
+      .list()
+      .then((dr) => {
+        setDrives(dr);
+        if (dr[0]) setForm((f) => ({ ...f, driveId: dr[0].id }));
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load drives'));
   }, []);
 
   const loadApps = async () => {
-    const data = await applicationsService.list(driveFilter, statusFilter);
-    setApplications(data);
-    setSelectedIds([]);
+    try {
+      setError(null);
+      const data = await applicationsService.list(driveFilter, statusFilter);
+      setApplications(data);
+      setSelectedIds([]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load applications');
+    }
   };
 
   useEffect(() => {
@@ -52,49 +62,59 @@ export function ApplicationsPage() {
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
     const selectedDrive = drives.find((d) => d.id === form.driveId);
-    let eligibilityPassed = true;
-    let eligibilityFailReason: string | undefined;
-
-    if (selectedDrive) {
-      const reasons: string[] = [];
-      if (form.studentCgpa < selectedDrive.eligibility.minCgpa) {
-        reasons.push(`CGPA ${form.studentCgpa} < ${selectedDrive.eligibility.minCgpa}`);
-      }
-      if (form.activeBacklogs > selectedDrive.eligibility.maxBacklogs) {
-        reasons.push(`Backlogs ${form.activeBacklogs} > ${selectedDrive.eligibility.maxBacklogs}`);
-      }
-      if (!selectedDrive.eligibility.allowedBatches.includes(form.studentBatch)) {
-        reasons.push(`Batch ${form.studentBatch} not in allowed batches`);
-      }
-      if (reasons.length > 0) {
-        eligibilityPassed = false;
-        eligibilityFailReason = reasons.join('; ');
-      }
+    if (!selectedDrive) {
+      setError('Please select an existing placement drive slot before adding an application.');
+      return;
     }
 
-    const created = await applicationsService.create({
-      driveId: selectedDrive?.id ?? 'custom-drive',
-      driveTitle: selectedDrive?.title ?? form.customDriveTitle.trim(),
-      companyName: selectedDrive?.companyName ?? form.customCompanyName.trim(),
-      studentName: form.studentName.trim(),
-      studentRollNumber: form.studentRollNumber.trim(),
-      studentBatch: form.studentBatch,
-      studentCgpa: form.studentCgpa,
-      currentRound:
-        selectedDrive?.recruitmentStages.find((s) => s.isActive)?.stageName ?? 'Eligibility Screening',
-      eligibilityPassed,
-      eligibilityFailReason,
-    });
+    let eligibilityPassed = true;
+    let eligibilityFailReason: string | undefined;
+    const reasons: string[] = [];
+    if (form.studentCgpa < selectedDrive.eligibility.minCgpa) {
+      reasons.push(`CGPA ${form.studentCgpa} < ${selectedDrive.eligibility.minCgpa}`);
+    }
+    if (form.activeBacklogs > selectedDrive.eligibility.maxBacklogs) {
+      reasons.push(`Backlogs ${form.activeBacklogs} > ${selectedDrive.eligibility.maxBacklogs}`);
+    }
+    if (
+      selectedDrive.eligibility.allowedBatches.length > 0 &&
+      !selectedDrive.eligibility.allowedBatches.includes(form.studentBatch)
+    ) {
+      reasons.push(`Batch ${form.studentBatch} not in allowed batches`);
+    }
+    if (reasons.length > 0) {
+      eligibilityPassed = false;
+      eligibilityFailReason = reasons.join('; ');
+    }
 
-    setApplications((prev) => [created, ...prev]);
-    setCreateOpen(false);
-    setForm((prev) => ({
-      ...prev,
-      customCompanyName: '',
-      customDriveTitle: '',
-      studentName: '',
-      studentRollNumber: '',
-    }));
+    setError(null);
+    try {
+      const created = await applicationsService.create({
+        driveId: selectedDrive.id,
+        driveTitle: selectedDrive.title,
+        companyName: selectedDrive.companyName,
+        studentName: form.studentName.trim(),
+        studentRollNumber: form.studentRollNumber.trim(),
+        studentBatch: form.studentBatch,
+        studentCgpa: form.studentCgpa,
+        currentRound:
+          selectedDrive.recruitmentStages.find((s) => s.isActive)?.stageName ?? 'Eligibility Screening',
+        eligibilityPassed,
+        eligibilityFailReason,
+      });
+
+      setApplications((prev) => [created, ...prev]);
+      setCreateOpen(false);
+      setForm((prev) => ({
+        ...prev,
+        customCompanyName: '',
+        customDriveTitle: '',
+        studentName: '',
+        studentRollNumber: '',
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create application');
+    }
   };
 
   const toggleSelect = (id: string) => {
@@ -113,12 +133,17 @@ export function ApplicationsPage() {
 
   const handleBulkAction = async (status: ApplicationStatus) => {
     if (!selectedIds.length) return;
-    await applicationsService.bulkUpdateStatus(
-      selectedIds,
-      status,
-      status === 'shortlisted' ? 'Shortlisted by Admin' : undefined
-    );
-    await loadApps();
+    setError(null);
+    try {
+      await applicationsService.bulkUpdateStatus(
+        selectedIds,
+        status,
+        status === 'shortlisted' ? 'Shortlisted by Admin' : undefined
+      );
+      await loadApps();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bulk application update failed');
+    }
   };
 
   const statusBadge = (status: ApplicationStatus) => {
@@ -180,6 +205,12 @@ export function ApplicationsPage() {
           </>
         }
       />
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
+        </div>
+      )}
 
       <Card className="p-4">
         <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
@@ -385,7 +416,7 @@ export function ApplicationsPage() {
                 onChange={(e) => setForm({ ...form, studentBatch: e.target.value as BatchCohort })}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
-                {ACADEMIC_BATCHES.map((b) => (
+                {batches.map((b) => (
                   <option key={b} value={b}>
                     {b}
                   </option>

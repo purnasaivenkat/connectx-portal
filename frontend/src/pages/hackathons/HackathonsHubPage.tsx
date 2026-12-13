@@ -9,6 +9,7 @@ import { Badge, Button, Card, EmptyState, Modal, PageHeader } from '@/components
 export function HackathonsHubPage() {
   const { can } = useAuth();
   const [hackathons, setHackathons] = useState<Hackathon[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
 
   const [form, setForm] = useState({
@@ -16,9 +17,9 @@ export function HackathonsHubPage() {
     organizer: 'ConnectX Placement Club',
     sponsorCompanyName: '',
     mode: 'hybrid' as 'online' | 'offline' | 'hybrid',
-    startDate: '2027-01-20',
-    endDate: '2027-01-22',
-    registrationDeadline: '2027-01-15',
+    startDate: new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10),
+    endDate: new Date(Date.now() + 16 * 86400_000).toISOString().slice(0, 10),
+    registrationDeadline: new Date(Date.now() + 10 * 86400_000).toISOString().slice(0, 10),
     maxTeamSize: 4,
     prizePool: '₹2,00,000',
     ppoOpportunity: true,
@@ -27,28 +28,46 @@ export function HackathonsHubPage() {
   });
 
   useEffect(() => {
-    hackathonsService.list().then(setHackathons);
+    hackathonsService
+      .list()
+      .then(setHackathons)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load hackathons'));
   }, []);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    const created = await hackathonsService.create({
-      ...form,
-      status: 'registration_open',
-      tracks: form.tracksText.split(',').map((t) => t.trim()).filter(Boolean),
-    });
-    setHackathons((prev) => [created, ...prev]);
-    setCreateOpen(false);
+    setError(null);
+    try {
+      const created = await hackathonsService.create({
+        ...form,
+        status: 'registration_open',
+        tracks: form.tracksText.split(',').map((t) => t.trim()).filter(Boolean),
+      });
+      setHackathons((prev) => [created, ...prev]);
+      setCreateOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create hackathon');
+    }
   };
 
   const handleStatusChange = async (id: string, status: HackathonStatus) => {
-    const updated = await hackathonsService.updateStatus(id, status);
-    setHackathons((prev) => prev.map((h) => (h.id === id ? updated : h)));
+    setError(null);
+    try {
+      const updated = await hackathonsService.updateStatus(id, status);
+      setHackathons((prev) => prev.map((h) => (h.id === id ? updated : h)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update status');
+    }
   };
 
   const handleDelete = async (id: string) => {
-    await hackathonsService.remove(id);
-    setHackathons((prev) => prev.filter((h) => h.id !== id));
+    setError(null);
+    try {
+      await hackathonsService.remove(id);
+      setHackathons((prev) => prev.filter((h) => h.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete hackathon');
+    }
   };
 
   const statusBadge = (st: HackathonStatus) => {
@@ -80,6 +99,12 @@ export function HackathonsHubPage() {
           )
         }
       />
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
+        </div>
+      )}
 
       {hackathons.length === 0 ? (
         <EmptyState

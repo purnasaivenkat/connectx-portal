@@ -5,11 +5,16 @@ import {
   Clock,
   Eye,
   Mail,
+  Pencil,
   Plus,
+  RefreshCw,
   Send,
+  ShieldCheck,
   Sliders,
   Sparkles,
+  Trash2,
   Users,
+  XCircle,
   Zap,
 } from 'lucide-react';
 import type {
@@ -18,15 +23,19 @@ import type {
   EmailLogEntry,
   EmailLogStatus,
   EmailTemplate,
+  EmailTransportStatus,
   EmailTriggerEvent,
+  PlacementDrive,
 } from '@/types';
 import { useAuth } from '@/context/AuthContext';
-import { emailsService } from '@/services/api';
+import { useSystemConfig } from '@/context/SystemConfigContext';
+import { drivesService, emailsService } from '@/services/api';
 import { formatDateTime } from '@/utils/formatters';
 import {
-  EMAIL_LOG_STATUS_META,
   EMAIL_TEMPLATE_VARIABLES,
   EMAIL_TRIGGER_META,
+  getLogStatusMeta,
+  getTriggerMeta,
   renderEmailTemplate,
   SAMPLE_EMAIL_VARIABLES,
 } from '@/utils/emailAutomation';
@@ -45,17 +54,22 @@ type ActiveTab = 'rules' | 'logs' | 'templates' | 'campaigns';
 
 export function EmailAutomationPage() {
   const { user, can } = useAuth();
+  const { batches } = useSystemConfig();
   const [activeTab, setActiveTab] = useState<ActiveTab>('rules');
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [rules, setRules] = useState<EmailAutomationRule[]>([]);
   const [logs, setLogs] = useState<EmailLogEntry[]>([]);
   const [campaigns, setCampaigns] = useState<EmailCampaign[]>([]);
+  const [drives, setDrives] = useState<PlacementDrive[]>([]);
+  const [transportStatus, setTransportStatus] = useState<EmailTransportStatus | null>(null);
+  const [checkingTransport, setCheckingTransport] = useState(false);
 
   const [logEventFilter, setLogEventFilter] = useState<EmailTriggerEvent | 'ALL'>('ALL');
   const [logStatusFilter, setLogStatusFilter] = useState<EmailLogStatus | 'ALL'>('ALL');
 
   const [composeOpen, setComposeOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
   const [previewPayload, setPreviewPayload] = useState<{
     title: string;
     subject: string;
@@ -67,10 +81,13 @@ export function EmailAutomationPage() {
     name: '',
     templateId: '',
     customSubject: '',
-    audienceLabel: 'Batch 2023-2027 Eligible Students',
-    recipientCount: 50,
+    customBody:
+      'Dear {{student_name}},\n\nPlease review the latest placement cell announcement in your ConnectX Student Portal.\n\nRegards,\nConnectX Placement Cell',
+    audienceType: 'all' as 'all' | 'batch' | 'drive',
+    batchFilter: '',
+    driveId: '',
     scheduleMode: 'now' as 'now' | 'later',
-    scheduledAt: '2026-12-15T10:00',
+    scheduledAt: new Date(Date.now() + 86400_000).toISOString().slice(0, 16),
   });
 
   const [tplForm, setTplForm] = useState({
@@ -83,19 +100,45 @@ export function EmailAutomationPage() {
     variablesText: 'student_name, company_name, drive_title, round_name',
   });
 
+  const [preferences, setPreferences] = useState<{
+    deliveryMode: 'immediate' | 'hybrid' | 'daily_digest';
+    digestHour: number;
+    digestEnabled: boolean;
+  }>({ deliveryMode: 'hybrid', digestHour: 18, digestEnabled: true });
+  const [digestBanner, setDigestBanner] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
   const loadAll = async () => {
-    const [tpls, rls, lgs, cmps] = await Promise.all([
-      emailsService.listTemplates(),
-      emailsService.listRules(),
-      emailsService.listLogs(),
-      emailsService.listCampaigns(),
-    ]);
-    setTemplates(tpls);
-    setRules(rls);
-    setLogs(lgs);
-    setCampaigns(cmps);
-    if (tpls[0] && !form.templateId) {
-      setForm((f) => ({ ...f, templateId: tpls[0].id }));
+    try {
+      setError(null);
+      const [tpls, rls, lgs, cmps, prefs, status, drvList] = await Promise.all([
+        emailsService.listTemplates(),
+        emailsService.listRules(),
+        emailsService.listLogs(),
+        emailsService.listCampaigns(),
+        emailsService.getPreferences().catch(() => ({
+          deliveryMode: 'hybrid' as const,
+          digestHour: 18,
+          digestEnabled: true,
+        })),
+        emailsService.getStatus().catch(() => null),
+        drivesService.list().catch(() => []),
+      ]);
+      setTemplates(tpls);
+      setRules(rls);
+      setLogs(lgs);
+      setCampaigns(cmps);
+      setPreferences(prefs);
+      if (status) setTransportStatus(status);
+      setDrives(drvList);
+      setForm((f) => ({
+        ...f,
+        templateId: f.templateId || tpls[0]?.id || '',
+        batchFilter: f.batchFilter || batches[0] || '',
+        driveId: f.driveId || drvList[0]?.id || '',
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load email automation state');
     }
   };
 
@@ -104,60 +147,148 @@ export function EmailAutomationPage() {
   }, []);
 
   const handleToggleRule = async (rule: EmailAutomationRule) => {
-    const updated = await emailsService.updateRule(rule.id, { enabled: !rule.enabled });
-    setRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
+    try {
+      setError(null);
+      const updated = await emailsService.updateRule(rule.id, { enabled: !rule.enabled });
+      setRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to toggle automation rule');
+    }
   };
 
   const handleToggleApproval = async (rule: EmailAutomationRule) => {
-    const updated = await emailsService.updateRule(rule.id, {
-      requireApproval: !rule.requireApproval,
-    });
-    setRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
+    try {
+      setError(null);
+      const updated = await emailsService.updateRule(rule.id, {
+        requireApproval: !rule.requireApproval,
+      });
+      setRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update approval guard');
+    }
   };
 
   const handleRuleTemplateChange = async (rule: EmailAutomationRule, templateId: string) => {
-    const updated = await emailsService.updateRule(rule.id, { templateId });
-    setRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
+    try {
+      setError(null);
+      const updated = await emailsService.updateRule(rule.id, { templateId });
+      setRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to bind template');
+    }
   };
 
   const handleApproveLog = async (id: string) => {
-    const updated = await emailsService.approveQueuedLog(id);
-    setLogs((prev) => prev.map((l) => (l.id === id ? updated : l)));
+    try {
+      setError(null);
+      const updated = await emailsService.approveQueuedLog(id);
+      setLogs((prev) => prev.map((l) => (l.id === id ? updated : l)));
+      setDigestBanner(`Approved and processed email for ${updated.recipientEmail}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to approve queued email');
+    }
+  };
+
+  const handleRejectLog = async (id: string) => {
+    try {
+      setError(null);
+      const updated = await emailsService.rejectQueuedLog(id);
+      setLogs((prev) => prev.map((l) => (l.id === id ? updated : l)));
+      setDigestBanner(`Dismissed queued email for ${updated.recipientEmail}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to dismiss queued email');
+    }
+  };
+
+  const handleRetryLog = async (id: string) => {
+    try {
+      setError(null);
+      const updated = await emailsService.retryLog(id);
+      setLogs((prev) => prev.map((l) => (l.id === id ? updated : l)));
+      setDigestBanner(
+        updated.status === 'sent'
+          ? `Retry succeeded for ${updated.recipientEmail}.`
+          : `Retry failed for ${updated.recipientEmail}: ${updated.errorMessage ?? 'Check SMTP/Resend settings'}`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to retry email delivery');
+    }
+  };
+
+  const handleVerifyConnection = async () => {
+    setCheckingTransport(true);
+    setError(null);
+    try {
+      const res = await emailsService.verifyConnection();
+      if (res.ok) {
+        setDigestBanner(res.message);
+      } else {
+        setError(res.message);
+      }
+      const status = await emailsService.getStatus().catch(() => null);
+      if (status) setTransportStatus(status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Connection verification failed');
+    } finally {
+      setCheckingTransport(false);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    setCheckingTransport(true);
+    setError(null);
+    try {
+      const res = await emailsService.sendTestEmail(user?.email);
+      if (res.success) {
+        setDigestBanner(
+          `Test email dispatched to ${user?.email ?? 'admin'} via ${res.provider.toUpperCase()} (${res.messageId ?? 'ok'}).`
+        );
+      } else {
+        setError(res.error || 'Test email delivery failed');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to send test email');
+    } finally {
+      setCheckingTransport(false);
+    }
   };
 
   const handleLaunch = async (e: FormEvent) => {
     e.preventDefault();
-    const created = await emailsService.sendCampaign({
-      name: form.name,
-      templateId: form.templateId || undefined,
-      templateName: form.customSubject ? `Subject: ${form.customSubject}` : undefined,
-      audienceLabel: form.audienceLabel,
-      recipientCount: form.recipientCount,
-      scheduledAt: form.scheduleMode === 'later' ? new Date(form.scheduledAt).toISOString() : undefined,
-      createdBy: user?.fullName ?? 'Admin',
-    });
-    setCampaigns((prev) => [created, ...prev]);
-    setComposeOpen(false);
-    setForm((prev) => ({ ...prev, name: '', customSubject: '' }));
+    setError(null);
+    try {
+      const selectedDrive = drives.find((d) => d.id === form.driveId);
+      const audienceLabel =
+        form.audienceType === 'batch'
+          ? `Batch: ${form.batchFilter || batches[0] || 'Selected Cohort'}`
+          : form.audienceType === 'drive'
+          ? `Drive Applicants: ${selectedDrive?.title ?? 'Selected Drive'}`
+          : 'All Registered Students';
+
+      const created = await emailsService.sendCampaign({
+        name: form.name.trim(),
+        templateId: form.templateId || undefined,
+        templateName: !form.templateId && form.customSubject ? form.customSubject.trim() : undefined,
+        customSubject: !form.templateId ? form.customSubject.trim() || form.name.trim() : undefined,
+        customBody: !form.templateId ? form.customBody.trim() : undefined,
+        audienceLabel,
+        batchFilter: form.audienceType === 'batch' ? form.batchFilter || batches[0] : undefined,
+        driveId: form.audienceType === 'drive' ? form.driveId || undefined : undefined,
+        scheduledAt: form.scheduleMode === 'later' ? new Date(form.scheduledAt).toISOString() : undefined,
+        createdBy: user?.fullName ?? 'Admin',
+      });
+      setCampaigns((prev) => [created, ...prev]);
+      setComposeOpen(false);
+      setForm((prev) => ({ ...prev, name: '', customSubject: '' }));
+      await loadAll();
+      setDigestBanner(`Campaign "${created.name}" recorded (${created.recipientCount} recipient(s)).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to launch campaign');
+    }
   };
 
-  const handleCreateTemplate = async (e: FormEvent) => {
-    e.preventDefault();
-    const created = await emailsService.createTemplate({
-      name: tplForm.name.trim(),
-      subject: tplForm.subject.trim(),
-      category: tplForm.category,
-      triggerEvent: tplForm.triggerEvent || undefined,
-      bodyTemplate: tplForm.bodyTemplate.trim(),
-      bodyPreview: tplForm.bodyTemplate.trim().split('\n')[0] || tplForm.subject.trim(),
-      variables: tplForm.variablesText
-        .split(',')
-        .map((v) => v.trim())
-        .filter(Boolean),
-    });
-    setTemplates((prev) => [created, ...prev]);
-    setForm((prev) => ({ ...prev, templateId: created.id }));
-    setTemplateOpen(false);
+  const openCreateTemplateModal = () => {
+    setEditingTemplateId(null);
     setTplForm({
       name: '',
       subject: '',
@@ -167,6 +298,76 @@ export function EmailAutomationPage() {
         'Dear {{student_name}},\n\nUpdate for {{company_name}} ({{drive_title}}) — {{round_name}}.\n\nBest regards,\nConnectX Placement Cell',
       variablesText: 'student_name, company_name, drive_title, round_name',
     });
+    setTemplateOpen(true);
+  };
+
+  const openEditTemplateModal = (tpl: EmailTemplate) => {
+    setEditingTemplateId(tpl.id);
+    setTplForm({
+      name: tpl.name,
+      subject: tpl.subject,
+      category: tpl.category,
+      triggerEvent: tpl.triggerEvent ?? '',
+      bodyTemplate: tpl.bodyTemplate,
+      variablesText: tpl.variables.join(', '),
+    });
+    setTemplateOpen(true);
+  };
+
+  const handleCreateTemplate = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const payload = {
+        name: tplForm.name.trim(),
+        subject: tplForm.subject.trim(),
+        category: tplForm.category,
+        triggerEvent: tplForm.triggerEvent || undefined,
+        bodyTemplate: tplForm.bodyTemplate.trim(),
+        bodyPreview: tplForm.bodyTemplate.trim().split('\n')[0] || tplForm.subject.trim(),
+        variables: tplForm.variablesText
+          .split(',')
+          .map((v) => v.trim())
+          .filter(Boolean),
+      };
+
+      if (editingTemplateId) {
+        const updated = await emailsService.updateTemplate(editingTemplateId, payload);
+        setTemplates((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+        setDigestBanner(`Updated template "${updated.name}".`);
+      } else {
+        const created = await emailsService.createTemplate(payload);
+        setTemplates((prev) => [created, ...prev]);
+        setForm((prev) => ({ ...prev, templateId: created.id }));
+        setDigestBanner(`Created template "${created.name}".`);
+      }
+
+      setTemplateOpen(false);
+      setEditingTemplateId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save email template');
+    }
+  };
+
+  const handleDeleteTemplate = async (tpl: EmailTemplate) => {
+    try {
+      setError(null);
+      await emailsService.deleteTemplate(tpl.id);
+      setTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
+      setDigestBanner(`Deleted template "${tpl.name}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete email template');
+    }
+  };
+
+  const handleDeleteCampaign = async (cmp: EmailCampaign) => {
+    try {
+      setError(null);
+      await emailsService.deleteCampaign(cmp.id);
+      setCampaigns((prev) => prev.filter((c) => c.id !== cmp.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete campaign');
+    }
   };
 
   const filteredLogs = useMemo(
@@ -199,12 +400,30 @@ export function EmailAutomationPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Email Automation & Triggers"
-        description="Automated student emails for applications, shortlists, every recruitment round, interviews, and offers via Resend."
+        title="Email Automation & Daily Digest"
+        description="Automated student emails for new opportunities, shortlists, rejections, interviews, and offers — immediate or consolidated daily digest."
         actions={
           can('emails:send') && (
             <>
-              <Button variant="outline" size="sm" onClick={() => setTemplateOpen(true)}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    const summary = await emailsService.dispatchDigest();
+                    setDigestBanner(
+                      `Dispatched ${summary.studentsEmailed} Daily Digest email(s) bundling ${summary.itemsBundled} update(s).`
+                    );
+                    await loadAll();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Daily digest dispatch failed');
+                  }
+                }}
+              >
+                <Send className="h-4 w-4" />
+                Dispatch Daily Digest Now
+              </Button>
+              <Button variant="outline" size="sm" onClick={openCreateTemplateModal}>
                 <Plus className="h-4 w-4" />
                 Create Template
               </Button>
@@ -216,6 +435,166 @@ export function EmailAutomationPage() {
           )
         }
       />
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
+        </div>
+      )}
+      {digestBanner && (
+        <div className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-uai-navy">
+          <CheckCircle2 className="h-4 w-4 text-uai-royal" />
+          {digestBanner}
+        </div>
+      )}
+
+      {/* Live Transport Status & Connection Check */}
+      {transportStatus && (
+        <Card className="p-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 text-xs">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-uai-royal-tint text-uai-royal">
+                <ShieldCheck className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-bold text-uai-navy">
+                    Active Transport:{' '}
+                    {transportStatus.provider === 'smtp'
+                      ? 'Microsoft 365 / Institutional SMTP'
+                      : transportStatus.provider === 'resend'
+                      ? 'Resend Email API'
+                      : 'Console Log Mode (No Outbound Dispatch)'}
+                  </p>
+                  <Badge variant={transportStatus.configured ? 'success' : 'warning'}>
+                    {transportStatus.configured ? 'Configured' : 'Credentials Pending'}
+                  </Badge>
+                </div>
+                <p className="mt-0.5 text-slate-500">
+                  From: <span className="font-medium text-slate-700">{transportStatus.fromAddress}</span>
+                  {transportStatus.provider === 'smtp' &&
+                    ` • Host: ${transportStatus.smtpHost}:${transportStatus.smtpPort}`}
+                </p>
+              </div>
+            </div>
+            {can('emails:send') && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={checkingTransport}
+                  onClick={() => void handleVerifyConnection()}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${checkingTransport ? 'animate-spin' : ''}`} />
+                  Verify Connection
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={checkingTransport}
+                  onClick={() => void handleSendTestEmail()}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Send Test Email
+                </Button>
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {/* Daily Digest vs Immediate Mode Selector */}
+      <Card className="p-4">
+        <div className="flex flex-col gap-3 text-xs lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <p className="font-bold text-uai-navy">Email Delivery Strategy &amp; Daily Digest Schedule</p>
+            <p className="text-slate-500">
+              Combine routine student notifications into one Daily Digest email per day, or dispatch every lifecycle event immediately.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                ['hybrid', 'Hybrid (Urgent Immediate + Daily Digest)'],
+                ['daily_digest', 'Daily Digest Only (1 Mail / Day)'],
+                ['immediate', 'Immediate (Every Event)'],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                disabled={!can('emails:send')}
+                onClick={async () => {
+                  try {
+                    const updated = await emailsService.updatePreferences({
+                      ...preferences,
+                      deliveryMode: mode,
+                    });
+                    setPreferences(updated);
+                    setDigestBanner(`Switched delivery mode to: ${label}`);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Failed to update delivery mode');
+                  }
+                }}
+                className={`rounded-full border px-3 py-1.5 font-semibold transition cursor-pointer ${
+                  preferences.deliveryMode === mode
+                    ? 'border-uai-navy bg-uai-navy text-white'
+                    : 'border-uai-border bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3 text-xs text-slate-700">
+          <label className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!can('emails:send')}
+              checked={preferences.digestEnabled}
+              onChange={async (e) => {
+                try {
+                  const updated = await emailsService.updatePreferences({
+                    ...preferences,
+                    digestEnabled: e.target.checked,
+                  });
+                  setPreferences(updated);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Failed to update digest toggle');
+                }
+              }}
+            />
+            Automatic Daily Digest Enabled
+          </label>
+          <label className="inline-flex items-center gap-2">
+            <span className="font-medium text-slate-600">Scheduled Hour (IST):</span>
+            <select
+              disabled={!can('emails:send')}
+              value={preferences.digestHour}
+              onChange={async (e) => {
+                try {
+                  const updated = await emailsService.updatePreferences({
+                    ...preferences,
+                    digestHour: Number(e.target.value),
+                  });
+                  setPreferences(updated);
+                  setDigestBanner(`Daily digest scheduled for ${String(updated.digestHour).padStart(2, '0')}:00 IST.`);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Failed to update digest hour');
+                }
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+            >
+              {Array.from({ length: 24 }, (_, h) => (
+                <option key={h} value={h}>
+                  {`${String(h).padStart(2, '0')}:00`}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </Card>
 
       {/* Automation KPIs */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -229,7 +608,7 @@ export function EmailAutomationPage() {
         <StatCard
           label="Automated Emails Sent"
           value={sentLogsCount}
-          hint="Dispatched via Resend service"
+          hint={`Dispatched via ${transportStatus?.provider?.toUpperCase() ?? 'Email Service'}`}
           icon={<Send className="h-5 w-5" />}
           accentClass="bg-uai-royal-tint text-uai-royal"
         />
@@ -286,7 +665,7 @@ export function EmailAutomationPage() {
           />
           <div className="divide-y divide-slate-100">
             {rules.map((rule) => {
-              const meta = EMAIL_TRIGGER_META[rule.triggerEvent];
+              const meta = getTriggerMeta(rule.triggerEvent);
               const linkedTpl = templates.find((t) => t.id === rule.templateId);
               return (
                 <div
@@ -392,7 +771,8 @@ export function EmailAutomationPage() {
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 >
                   <option value="ALL">All Statuses</option>
-                  <option value="sent">Sent via Resend</option>
+                  <option value="sent">Sent</option>
+                  <option value="digest_pending">Queued for Daily Digest</option>
                   <option value="queued">Awaiting Approval</option>
                   <option value="skipped_rule_disabled">Skipped (Rule Off)</option>
                   <option value="failed">Failed</option>
@@ -424,8 +804,8 @@ export function EmailAutomationPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredLogs.map((log) => {
-                    const evMeta = EMAIL_TRIGGER_META[log.triggerEvent];
-                    const stMeta = EMAIL_LOG_STATUS_META[log.status];
+                    const evMeta = getTriggerMeta(log.triggerEvent);
+                    const stMeta = getLogStatusMeta(log.status);
                     return (
                       <tr key={log.id} className="hover:bg-uai-royal-tint/20">
                         <td className="px-5 py-3">
@@ -441,6 +821,9 @@ export function EmailAutomationPage() {
                         </td>
                         <td className="max-w-xs truncate px-4 py-3 text-xs text-slate-700" title={log.subject}>
                           {log.subject}
+                          {log.errorMessage && (
+                            <p className="truncate text-[10px] text-rose-600">{log.errorMessage}</p>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <Badge variant={stMeta.variant}>{stMeta.label}</Badge>
@@ -459,7 +842,7 @@ export function EmailAutomationPage() {
                                   subject: log.subject,
                                   body: log.bodyRendered,
                                   meta: `To: ${log.recipientName} <${log.recipientEmail}>${
-                                    log.providerMessageId ? ` • Resend ID: ${log.providerMessageId}` : ''
+                                    log.providerMessageId ? ` • Message ID: ${log.providerMessageId}` : ''
                                   }`,
                                 })
                               }
@@ -467,8 +850,26 @@ export function EmailAutomationPage() {
                               <Eye className="h-3.5 w-3.5" /> View
                             </Button>
                             {log.status === 'queued' && can('emails:send') && (
-                              <Button size="sm" onClick={() => void handleApproveLog(log.id)}>
-                                <Send className="h-3.5 w-3.5" /> Approve &amp; Send
+                              <>
+                                <Button size="sm" onClick={() => void handleApproveLog(log.id)}>
+                                  <Send className="h-3.5 w-3.5" /> Approve &amp; Send
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => void handleRejectLog(log.id)}
+                                >
+                                  <XCircle className="h-3.5 w-3.5" /> Dismiss
+                                </Button>
+                              </>
+                            )}
+                            {log.status === 'failed' && can('emails:send') && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void handleRetryLog(log.id)}
+                              >
+                                <Send className="h-3.5 w-3.5" /> Retry
                               </Button>
                             )}
                           </div>
@@ -500,8 +901,8 @@ export function EmailAutomationPage() {
                 </div>
                 {tpl.triggerEvent && (
                   <div className="mt-2">
-                    <Badge variant={EMAIL_TRIGGER_META[tpl.triggerEvent].badgeVariant}>
-                      Trigger: {EMAIL_TRIGGER_META[tpl.triggerEvent].label}
+                    <Badge variant={getTriggerMeta(tpl.triggerEvent).badgeVariant}>
+                      Trigger: {getTriggerMeta(tpl.triggerEvent).label}
                     </Badge>
                   </div>
                 )}
@@ -517,7 +918,7 @@ export function EmailAutomationPage() {
                   ))}
                 </div>
               </div>
-              <div className="mt-3 border-t border-slate-100 pt-2.5 text-right">
+              <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-slate-100 pt-2.5">
                 <Button
                   variant="outline"
                   size="sm"
@@ -529,8 +930,22 @@ export function EmailAutomationPage() {
                     })
                   }
                 >
-                  <Eye className="h-3.5 w-3.5" /> Live Render Preview
+                  <Eye className="h-3.5 w-3.5" /> Preview
                 </Button>
+                {can('emails:send') && (
+                  <>
+                    <Button variant="ghost" size="sm" onClick={() => openEditTemplateModal(tpl)}>
+                      <Pencil className="h-3.5 w-3.5" /> Edit
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void handleDeleteTemplate(tpl)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                    </Button>
+                  </>
+                )}
               </div>
             </Card>
           ))}
@@ -544,7 +959,7 @@ export function EmailAutomationPage() {
         <Card className="overflow-hidden">
           <CardHeader
             title="Manual & Scheduled Campaigns"
-            subtitle="Bulk drive announcements and reminders dispatched via Resend."
+            subtitle="Bulk drive announcements and reminders dispatched via ConnectX Notification Service."
           />
           <div className="overflow-x-auto">
             {campaigns.length === 0 ? (
@@ -571,7 +986,8 @@ export function EmailAutomationPage() {
                     <th className="px-4 py-3.5">Target Audience</th>
                     <th className="px-4 py-3.5">Delivery / Open Rate</th>
                     <th className="px-4 py-3.5">Status</th>
-                    <th className="px-5 py-3.5">Timestamp</th>
+                    <th className="px-4 py-3.5">Timestamp</th>
+                    {can('emails:send') && <th className="px-5 py-3.5 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -590,9 +1006,10 @@ export function EmailAutomationPage() {
                       <td className="px-4 py-3.5 text-xs">
                         {cmp.status === 'sent' ? (
                           <span className="font-medium text-slate-800">
-                            {cmp.deliveredCount}/{cmp.recipientCount} delivered •{' '}
-                            <strong className="text-uai-green-dark">{cmp.openRatePercent}% opened</strong>
+                            {cmp.deliveredCount}/{cmp.recipientCount} delivered
                           </span>
+                        ) : cmp.status === 'failed' ? (
+                          <span className="font-medium text-rose-600">Delivery failed</span>
                         ) : (
                           <span className="text-slate-400">Queued for dispatch</span>
                         )}
@@ -602,19 +1019,32 @@ export function EmailAutomationPage() {
                           <Badge variant="success">
                             <CheckCircle2 className="h-3 w-3" /> Sent
                           </Badge>
+                        ) : cmp.status === 'failed' ? (
+                          <Badge variant="danger">Failed</Badge>
                         ) : (
                           <Badge variant="info">
-                            <Clock className="h-3 w-3" /> Scheduled
+                            <Clock className="h-3 w-3" /> {cmp.status}
                           </Badge>
                         )}
                       </td>
-                      <td className="px-5 py-3.5 text-xs text-slate-500">
+                      <td className="px-4 py-3.5 text-xs text-slate-500">
                         {cmp.sentAt
                           ? formatDateTime(cmp.sentAt)
                           : cmp.scheduledAt
                           ? `Sched: ${formatDateTime(cmp.scheduledAt)}`
                           : '—'}
                       </td>
+                      {can('emails:send') && (
+                        <td className="px-5 py-3.5 text-right">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void handleDeleteCampaign(cmp)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                          </Button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -655,8 +1085,11 @@ export function EmailAutomationPage() {
          ==================================================================== */}
       <Modal
         open={templateOpen}
-        onClose={() => setTemplateOpen(false)}
-        title="Create Notification Template"
+        onClose={() => {
+          setTemplateOpen(false);
+          setEditingTemplateId(null);
+        }}
+        title={editingTemplateId ? 'Edit Notification Template' : 'Create Notification Template'}
         subtitle="Use dynamic placeholders to personalize automated stage and campaign emails."
         maxWidth="max-w-2xl"
       >
@@ -775,7 +1208,8 @@ export function EmailAutomationPage() {
         open={composeOpen}
         onClose={() => setComposeOpen(false)}
         title="Launch Automated Email Campaign"
-        subtitle="Dispatches via shared Notification Service (Resend)."
+        subtitle="Dispatches immediately or schedules for automatic batch execution."
+        maxWidth="max-w-xl"
       >
         <form onSubmit={handleLaunch} className="space-y-4 text-sm">
           <div>
@@ -789,54 +1223,94 @@ export function EmailAutomationPage() {
             />
           </div>
 
-          {templates.length > 0 ? (
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Email Template</label>
-              <select
-                value={form.templateId}
-                onChange={(e) => setForm({ ...form, templateId: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              >
-                {templates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Email Subject</label>
-              <input
-                required
-                value={form.customSubject}
-                onChange={(e) => setForm({ ...form, customSubject: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                placeholder="Enter custom subject line..."
-              />
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Email Template</label>
+            <select
+              value={form.templateId}
+              onChange={(e) => setForm({ ...form, templateId: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">Custom Message (Write Subject &amp; Body below)</option>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {!form.templateId && (
+            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Email Subject</label>
+                <input
+                  required
+                  value={form.customSubject}
+                  onChange={(e) => setForm({ ...form, customSubject: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  placeholder="Enter custom subject line..."
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Message Body</label>
+                <textarea
+                  required
+                  rows={4}
+                  value={form.customBody}
+                  onChange={(e) => setForm({ ...form, customBody: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                />
+              </div>
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-3">
-            <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-700">Audience Segment</label>
-              <input
-                required
-                value={form.audienceLabel}
-                onChange={(e) => setForm({ ...form, audienceLabel: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Recipients</label>
-              <input
-                type="number"
-                min={1}
-                value={form.recipientCount}
-                onChange={(e) => setForm({ ...form, recipientCount: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+              <label className="mb-1 block text-xs font-medium text-slate-700">Target Audience</label>
+              <select
+                value={form.audienceType}
+                onChange={(e) =>
+                  setForm({ ...form, audienceType: e.target.value as 'all' | 'batch' | 'drive' })
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="all">All Registered Students</option>
+                <option value="batch">Specific Batch / Cohort</option>
+                <option value="drive">Applicants of a Placement Slot</option>
+              </select>
             </div>
+            {form.audienceType === 'batch' && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Batch / Cohort</label>
+                <select
+                  value={form.batchFilter}
+                  onChange={(e) => setForm({ ...form, batchFilter: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  {batches.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {form.audienceType === 'drive' && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Company Slot</label>
+                <select
+                  value={form.driveId}
+                  onChange={(e) => setForm({ ...form, driveId: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  {drives.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.companyName} — {d.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-4 text-xs">

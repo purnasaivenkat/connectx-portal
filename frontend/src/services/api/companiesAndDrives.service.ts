@@ -1,4 +1,12 @@
-import type { Company, CompanyStatus, CompanyTier, PlacementDrive, RecruitmentStage } from '@/types';
+import type {
+  Company,
+  CompanyStatus,
+  CompanyTier,
+  DriveSlotWorkspace,
+  PlacementDrive,
+  RecruitmentStage,
+  SlotEvaluatedStudent,
+} from '@/types';
 import { generateId, mockStore, simulateLatency } from '@/mocks/store';
 import { normalizeStages } from '@/utils/recruitmentStages';
 import { API_CONFIG, apiRequest } from './apiClient';
@@ -64,6 +72,19 @@ export const companiesService = {
     if (!company) throw new Error('Company not found');
     company.status = status;
     if (typeof mouSigned === 'boolean') company.mouSigned = mouSigned;
+    return simulateLatency(company);
+  },
+
+  async update(id: string, patch: Partial<Company>): Promise<Company> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<Company>(`/companies/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+    }
+    const company = mockStore.companies.find((c) => c.id === id);
+    if (!company) throw new Error('Company not found');
+    Object.assign(company, patch);
     return simulateLatency(company);
   },
 
@@ -207,5 +228,68 @@ export const drivesService = {
       return;
     }
     mockStore.drives = mockStore.drives.filter((d) => d.id !== id);
+  },
+
+  async getById(id: string): Promise<PlacementDrive> {
+    if (!API_CONFIG.useMockApi) return apiRequest<PlacementDrive>(`/drives/${id}`);
+    const drive = mockStore.drives.find((d) => d.id === id);
+    if (!drive) throw new Error('Drive not found');
+    return simulateLatency(drive);
+  },
+
+  async getEligibleStudents(id: string): Promise<SlotEvaluatedStudent[]> {
+    if (!API_CONFIG.useMockApi) return apiRequest<SlotEvaluatedStudent[]>(`/drives/${id}/eligible-students`);
+    return simulateLatency([]);
+  },
+
+  async enrollStudents(
+    id: string,
+    payload: {
+      studentIds?: string[];
+      enrollAllEligible?: boolean;
+      stageId?: string;
+      sendNotification?: boolean;
+    }
+  ): Promise<{ enrolledCount: number; pipelineIds: string[] }> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<{ enrolledCount: number; pipelineIds: string[] }>(`/drives/${id}/enroll-students`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
+    return simulateLatency({ enrolledCount: 0, pipelineIds: [] });
+  },
+
+  async getWorkspace(id: string): Promise<DriveSlotWorkspace> {
+    if (!API_CONFIG.useMockApi) return apiRequest<DriveSlotWorkspace>(`/drives/${id}/workspace`);
+    const drive = mockStore.drives.find((d) => d.id === id);
+    if (!drive) throw new Error('Drive not found');
+    return simulateLatency({
+      drive,
+      eligibleStudents: [],
+      applications: mockStore.applications.filter((a) => a.driveId === id),
+      pipeline: mockStore.pipeline.filter((p) => p.driveId === id),
+      events: mockStore.calendarEvents.filter((e) => e.driveId === id),
+    });
+  },
+
+  async checkEligibility(
+    id: string,
+    payload?: {
+      studentId?: string;
+      batch?: string;
+      cgpa?: number;
+      activeBacklogs?: number;
+      tenthPercent?: number;
+      twelfthPercent?: number;
+    }
+  ): Promise<{ eligible: boolean; reasons: string[] }> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<{ eligible: boolean; reasons: string[] }>(`/drives/${id}/check-eligibility`, {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      });
+    }
+    return simulateLatency({ eligible: true, reasons: [] });
   },
 };

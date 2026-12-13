@@ -88,7 +88,9 @@ export const authService = {
         fullName: newUser.fullName,
         email: newUser.email,
         phone: '',
-        batch: (credentials.batch as BatchCohort) ?? '2023-2027',
+        batch: (credentials.batch as BatchCohort) ?? '1st Year',
+        department: credentials.department || credentials.branch || 'Computer Science & AI',
+        branch: credentials.department || credentials.branch || 'Computer Science & AI',
         cgpa: 0,
         activeBacklogs: 0,
         tenthPercent: 0,
@@ -112,6 +114,13 @@ export const authService = {
   },
 
   async switchDemoAdminRole(role: UserRole): Promise<AuthSession> {
+    if (!API_CONFIG.useMockApi) {
+      throw new ApiClientError(
+        'Role switching is only available in mock demo mode. Sign in with your role credentials.',
+        403,
+        'DEMO_SWITCH_DISABLED'
+      );
+    }
     const target = mockStore.users.find((u) => u.role === role);
     if (!target) {
       throw new ApiClientError('Role account not found.', 404, 'ROLE_NOT_FOUND');
@@ -133,14 +142,73 @@ export const authService = {
     if (!API_CONFIG.useMockApi) {
       try {
         const user = await apiRequest<AuthUser>('/auth/me');
-        return { ...existing, user };
-      } catch {
-        setStoredSession(null);
-        return null;
+        const latest = getStoredSession() ?? existing;
+        const merged: AuthSession = { ...latest, user };
+        setStoredSession(merged);
+        return merged;
+      } catch (err) {
+        if (err instanceof ApiClientError && (err.statusCode === 401 || err.statusCode === 403)) {
+          setStoredSession(null);
+          return null;
+        }
+        return existing;
       }
     }
 
     return existing;
+  },
+
+  async updateProfile(patch: {
+    prefix?: string;
+    fullName?: string;
+    department?: string;
+    designation?: string;
+    profilePicUrl?: string | null;
+  }): Promise<AuthUser> {
+    if (!API_CONFIG.useMockApi) {
+      const updated = await apiRequest<AuthUser>('/auth/me', {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      const existing = getStoredSession();
+      if (existing) {
+        setStoredSession({ ...existing, user: updated });
+      }
+      return updated;
+    }
+    const existing = getStoredSession();
+    if (!existing) throw new ApiClientError('Not authenticated', 401, 'UNAUTHORIZED');
+    const updated: AuthUser = {
+      ...existing.user,
+      ...patch,
+      profilePicUrl: patch.profilePicUrl ?? existing.user.profilePicUrl,
+    };
+    setStoredSession({ ...existing, user: updated });
+    return simulateLatency(updated);
+  },
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    if (!API_CONFIG.useMockApi) {
+      const res = await apiRequest<{
+        updated: boolean;
+        accessToken?: string;
+        refreshToken?: string;
+        expiresAt?: string;
+      }>('/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const existing = getStoredSession();
+      if (existing && res?.accessToken) {
+        setStoredSession({
+          ...existing,
+          accessToken: res.accessToken,
+          refreshToken: res.refreshToken ?? existing.refreshToken,
+          expiresAt: res.expiresAt ?? existing.expiresAt,
+        });
+      }
+      return;
+    }
   },
 
   async logout(): Promise<void> {

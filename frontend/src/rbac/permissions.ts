@@ -124,8 +124,14 @@ export function isAdminRole(role: UserRole): role is AdminRole {
   return role !== 'student';
 }
 
-export function hasPermission(role: UserRole | undefined, permission: Permission): boolean {
+export function hasPermission(
+  role: UserRole | undefined,
+  permission: Permission,
+  overrides?: { grant?: string[]; revoke?: string[] } | null
+): boolean {
   if (!role || !isAdminRole(role)) return false;
+  if (overrides?.revoke?.includes(permission)) return false;
+  if (overrides?.grant?.includes(permission)) return true;
   return ROLE_DEFINITIONS[role].permissions.includes(permission);
 }
 

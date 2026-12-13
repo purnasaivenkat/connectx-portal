@@ -5,6 +5,11 @@ export const EMAIL_TRIGGER_META: Record<
   EmailTriggerEvent,
   { label: string; description: string; badgeVariant: BadgeVariant }
 > = {
+  new_opportunity: {
+    label: 'New Opportunity Alert',
+    description: 'Notifies eligible students when a new placement or internship slot opens.',
+    badgeVariant: 'info',
+  },
   application_submitted: {
     label: 'Application Submitted',
     description: 'Sent when a student applies to an internship or full-time placement drive.',
@@ -65,13 +70,44 @@ export const EMAIL_TRIGGER_META: Record<
     description: 'Recorded when a student declines a placement offer.',
     badgeVariant: 'warning',
   },
+  campaign_broadcast: {
+    label: 'Campaign Broadcast',
+    description: 'Dispatched via a manual or scheduled bulk email campaign.',
+    badgeVariant: 'info',
+  },
 };
+
+export function getTriggerMeta(event: string): {
+  label: string;
+  description: string;
+  badgeVariant: BadgeVariant;
+} {
+  return (
+    (EMAIL_TRIGGER_META as Record<string, { label: string; description: string; badgeVariant: BadgeVariant }>)[
+      event
+    ] ?? {
+      label: event.replace(/_/g, ' '),
+      description: 'Automated placement cell email notification.',
+      badgeVariant: 'neutral',
+    }
+  );
+}
+
+export function getLogStatusMeta(status: string): { label: string; variant: BadgeVariant } {
+  return (
+    (EMAIL_LOG_STATUS_META as Record<string, { label: string; variant: BadgeVariant }>)[status] ?? {
+      label: status.replace(/_/g, ' '),
+      variant: 'neutral',
+    }
+  );
+}
 
 export const EMAIL_LOG_STATUS_META: Record<
   EmailLogStatus,
   { label: string; variant: BadgeVariant }
 > = {
-  sent: { label: 'Sent via Resend', variant: 'success' },
+  sent: { label: 'Sent', variant: 'success' },
+  digest_pending: { label: 'Queued for Daily Digest', variant: 'info' },
   queued: { label: 'Awaiting Approval', variant: 'warning' },
   failed: { label: 'Failed', variant: 'danger' },
   skipped_rule_disabled: { label: 'Skipped (Rule Off)', variant: 'neutral' },
@@ -86,12 +122,11 @@ export const EMAIL_TEMPLATE_VARIABLES = [
   'drive_type',
   'round_name',
   'next_round_name',
-  'stage_status',
-  'interview_date',
-  'interview_time',
-  'location_or_link',
+  'eligibility_status',
+  'schedule_time',
+  'venue_or_link',
   'offer_ctc',
-  'feedback',
+  'remarks',
 ] as const;
 
 export const SAMPLE_EMAIL_VARIABLES: Record<string, string> = {
@@ -103,12 +138,11 @@ export const SAMPLE_EMAIL_VARIABLES: Record<string, string> = {
   drive_type: 'Full-Time',
   round_name: 'Technical Interview',
   next_round_name: 'HR Interview',
-  stage_status: 'Passed',
-  interview_date: '2026-12-20',
-  interview_time: '10:30 AM',
-  location_or_link: 'Placement Block Room A / Meet Link',
+  eligibility_status: 'Eligible',
+  schedule_time: '2026-12-20 10:30 AM',
+  venue_or_link: 'Placement Block Room A / Meet Link',
   offer_ctc: '14.0 LPA',
-  feedback: 'Strong problem-solving and clean system design.',
+  remarks: 'Strong problem-solving and clean system design.',
 };
 
 export function renderEmailTemplate(

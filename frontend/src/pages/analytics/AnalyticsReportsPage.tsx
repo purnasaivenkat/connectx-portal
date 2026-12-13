@@ -9,10 +9,22 @@ import { Button, Card, CardHeader, PageHeader, StatCard } from '@/components/ui'
 export function AnalyticsReportsPage() {
   const { can } = useAuth();
   const [data, setData] = useState<AnalyticsOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    analyticsService.getOverview().then(setData);
+    analyticsService
+      .getOverview()
+      .then(setData)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load analytics'));
   }, []);
+
+  if (error) {
+    return (
+      <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center text-xs text-rose-700">
+        {error}
+      </div>
+    );
+  }
 
   if (!data) {
     return <div className="p-10 text-center text-sm text-slate-500">Loading placement analytics...</div>;
@@ -28,25 +40,74 @@ export function AnalyticsReportsPage() {
         description="PostgreSQL-backed placement statistics, batch-wise conversion metrics, CTC bands, and exportable reports."
         actions={
           can('analytics:export') && (
-            <Button
-              size="sm"
-              onClick={() =>
-                exportToCsv(
-                  'connectx-batch-placement-report.csv',
-                  data.batchMetrics.map((b) => ({
-                    Batch: b.batch,
-                    EligibleStudents: b.eligibleStudents,
-                    PlacedStudents: b.placedStudents,
-                    PlacementRatePercent: b.placementRatePercent,
-                    AverageCtcLPA: b.avgCtcLpa,
-                    HighestCtcLPA: b.highestCtcLpa,
-                  }))
-                )
-              }
-            >
-              <Download className="h-4 w-4" />
-              Export Batch Report (CSV)
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  exportToCsv('connectx-nirf-naac-compliance-report.csv', [
+                    {
+                      Metric: 'Total Registered Cohort',
+                      Value: data.totalRegisteredStudents,
+                    },
+                    {
+                      Metric: 'Eligible Students (Verified)',
+                      Value: data.eligibleStudents,
+                    },
+                    {
+                      Metric: 'Unique Students Placed',
+                      Value: data.placedStudents,
+                    },
+                    {
+                      Metric: 'Placement Percentage (%)',
+                      Value: data.placementRatePercent,
+                    },
+                    {
+                      Metric: 'Median Salary (NIRF GMS - LPA)',
+                      Value: data.medianPackageLpa ?? 0,
+                    },
+                    {
+                      Metric: 'Average Salary (LPA)',
+                      Value: data.avgPackageLpa,
+                    },
+                    {
+                      Metric: 'Highest Salary (LPA)',
+                      Value: data.highestPackageLpa,
+                    },
+                    {
+                      Metric: 'Total Offers Released',
+                      Value: data.totalOffersReleased,
+                    },
+                    {
+                      Metric: 'Active Partner Recruiters',
+                      Value: data.partnerCompaniesCount,
+                    },
+                  ])
+                }
+              >
+                <Download className="h-4 w-4" />
+                Export NIRF / NAAC Summary (CSV)
+              </Button>
+              <Button
+                size="sm"
+                onClick={() =>
+                  exportToCsv(
+                    'connectx-batch-placement-report.csv',
+                    data.batchMetrics.map((b) => ({
+                      Batch: b.batch,
+                      EligibleStudents: b.eligibleStudents,
+                      PlacedStudents: b.placedStudents,
+                      PlacementRatePercent: b.placementRatePercent,
+                      AverageCtcLPA: b.avgCtcLpa,
+                      HighestCtcLPA: b.highestCtcLpa,
+                    }))
+                  )
+                }
+              >
+                <Download className="h-4 w-4" />
+                Export Batch Report (CSV)
+              </Button>
+            </div>
           )
         }
       />
@@ -67,9 +128,9 @@ export function AnalyticsReportsPage() {
           accentClass="bg-uai-royal-tint text-uai-royal"
         />
         <StatCard
-          label="Average CTC"
+          label="Average / Median CTC"
           value={`${data.avgPackageLpa} LPA`}
-          hint={`Highest offer: ${data.highestPackageLpa} LPA`}
+          hint={`Median (NIRF GMS): ${data.medianPackageLpa ?? 0} LPA • Highest: ${data.highestPackageLpa} LPA`}
           icon={<TrendingUp className="h-5 w-5" />}
           accentClass="bg-uai-navy/10 text-uai-navy"
         />
@@ -193,6 +254,40 @@ export function AnalyticsReportsPage() {
           </table>
         </div>
       </Card>
+
+      {/* Partner Recruiter Hiring Funnel */}
+      {(data.companyFunnel?.length ?? 0) > 0 && (
+        <Card className="overflow-hidden">
+          <CardHeader
+            title="Recruiter Conversion Funnel"
+            subtitle="Top partner organizations ordered by offers & candidate volume"
+          />
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-uai-border bg-slate-50/70 text-xs font-semibold uppercase tracking-wider text-uai-navy">
+                <tr>
+                  <th className="px-5 py-3.5">Company</th>
+                  <th className="px-4 py-3.5">Tier</th>
+                  <th className="px-4 py-3.5">Drives / Slots</th>
+                  <th className="px-4 py-3.5">Applicants</th>
+                  <th className="px-5 py-3.5">Offers / Selected</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.companyFunnel!.map((cf) => (
+                  <tr key={cf.companyName} className="hover:bg-uai-royal-tint/35">
+                    <td className="px-5 py-3.5 font-bold text-uai-navy">{cf.companyName}</td>
+                    <td className="px-4 py-3.5 uppercase text-xs font-semibold text-slate-500">{cf.tier.replace('_', ' ')}</td>
+                    <td className="px-4 py-3.5 text-slate-700">{cf.drivesCount}</td>
+                    <td className="px-4 py-3.5 text-slate-700">{cf.applicantsCount}</td>
+                    <td className="px-5 py-3.5 font-bold text-uai-green-dark">{cf.offersCount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

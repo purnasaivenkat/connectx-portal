@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
@@ -16,7 +16,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
-  ACADEMIC_BATCHES,
   type BatchCohort,
   type CandidatePipelineItem,
   type CandidateStageStatus,
@@ -25,6 +24,7 @@ import {
   type RecruitmentStage,
 } from '@/types';
 import { useAuth } from '@/context/AuthContext';
+import { useSystemConfig } from '@/context/SystemConfigContext';
 import { drivesService, recruitmentService } from '@/services/api';
 import { formatDateTime } from '@/utils/formatters';
 import {
@@ -38,9 +38,11 @@ import { RecruitmentStagesEditor } from '@/components/recruitment/RecruitmentSta
 
 export function RecruitmentSelectionPage() {
   const { can } = useAuth();
+  const { batches } = useSystemConfig();
+  const [searchParams] = useSearchParams();
   const [pipeline, setPipeline] = useState<CandidatePipelineItem[]>([]);
   const [drives, setDrives] = useState<PlacementDrive[]>([]);
-  const [driveFilter, setDriveFilter] = useState<string>('ALL');
+  const [driveFilter, setDriveFilter] = useState<string>(() => searchParams.get('driveId') || 'ALL');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,19 +62,19 @@ export function RecruitmentSelectionPage() {
     driveId: '',
     studentName: '',
     studentRollNumber: '',
-    studentBatch: '2023-2027' as BatchCohort,
+    studentBatch: (batches[0] || '1st Year') as BatchCohort,
     currentStageId: '',
     stageStatus: 'scheduled' as CandidateStageStatus,
-    score: 85,
+    score: '' as string,
     interviewerNotes: '',
   });
 
   const [progressForm, setProgressForm] = useState({
     targetStageId: '',
     stageStatus: 'in_progress' as CandidateStageStatus,
-    score: 85,
+    score: '' as string,
     interviewerNotes: '',
-    offerCtcLpa: 12,
+    offerCtcLpa: 0,
   });
 
   const loadAll = async (selectedDriveId = driveFilter) => {
@@ -141,10 +143,10 @@ export function RecruitmentSelectionPage() {
       driveId: targetDrive?.id ?? '',
       studentName: '',
       studentRollNumber: '',
-      studentBatch: '2023-2027',
+      studentBatch: (batches[0] || '1st Year') as BatchCohort,
       currentStageId: firstStage?.stageId ?? '',
       stageStatus: 'scheduled',
-      score: 85,
+      score: '',
       interviewerNotes: '',
     });
     setAddOpen(true);
@@ -159,21 +161,27 @@ export function RecruitmentSelectionPage() {
       drive.recruitmentStages[0];
     if (!stage) return;
 
-    const created = await recruitmentService.addCandidate({
-      driveId: drive.id,
-      driveTitle: drive.title,
-      companyName: drive.companyName,
-      studentName: addForm.studentName.trim(),
-      studentRollNumber: addForm.studentRollNumber.trim(),
-      studentBatch: addForm.studentBatch,
-      currentStageId: stage.stageId,
-      currentStageName: stage.stageName,
-      stageStatus: addForm.stageStatus,
-      score: addForm.score,
-      interviewerNotes: addForm.interviewerNotes.trim() || undefined,
-    });
-    setPipeline((prev) => [created, ...prev]);
-    setAddOpen(false);
+    const parsedScore = addForm.score.trim() ? Number(addForm.score) : undefined;
+    setError(null);
+    try {
+      const created = await recruitmentService.addCandidate({
+        driveId: drive.id,
+        driveTitle: drive.title,
+        companyName: drive.companyName,
+        studentName: addForm.studentName.trim(),
+        studentRollNumber: addForm.studentRollNumber.trim(),
+        studentBatch: addForm.studentBatch,
+        currentStageId: stage.stageId,
+        currentStageName: stage.stageName,
+        stageStatus: addForm.stageStatus,
+        score: parsedScore !== undefined && Number.isFinite(parsedScore) ? parsedScore : undefined,
+        interviewerNotes: addForm.interviewerNotes.trim() || undefined,
+      });
+      setPipeline((prev) => [created, ...prev]);
+      setAddOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add candidate to pipeline');
+    }
   };
 
   const openUpdateModal = (item: CandidatePipelineItem) => {
@@ -181,9 +189,9 @@ export function RecruitmentSelectionPage() {
     setProgressForm({
       targetStageId: item.currentStageId,
       stageStatus: item.stageStatus,
-      score: item.score ?? 85,
+      score: item.score !== undefined ? String(item.score) : '',
       interviewerNotes: item.interviewerNotes ?? '',
-      offerCtcLpa: item.offerCtcLpa ?? 12,
+      offerCtcLpa: item.offerCtcLpa ?? 0,
     });
   };
 
@@ -212,33 +220,48 @@ export function RecruitmentSelectionPage() {
       editingDriveStages[0];
     const targetStageId = targetStage?.stageId ?? editing.currentStageId;
     const targetStageName = targetStage?.stageName ?? editing.currentStageName;
+    const isOfferUpdate = ['selected', 'offer_released', 'offer_accepted'].includes(
+      progressForm.stageStatus
+    );
 
-    const updated = await recruitmentService.advanceStage(editing.id, {
-      targetStageId,
-      targetStageName,
-      stageStatus: progressForm.stageStatus,
-      score: progressForm.score,
-      interviewerNotes: progressForm.interviewerNotes,
-      offerCtcLpa: progressForm.offerCtcLpa,
-    });
-    setPipeline((prev) => prev.map((p) => (p.id === editing.id ? updated : p)));
-    setEditing(null);
+    const parsedScore = progressForm.score.trim() ? Number(progressForm.score) : undefined;
+    try {
+      const updated = await recruitmentService.advanceStage(editing.id, {
+        targetStageId,
+        targetStageName,
+        stageStatus: progressForm.stageStatus,
+        score: parsedScore !== undefined && Number.isFinite(parsedScore) ? parsedScore : undefined,
+        interviewerNotes: progressForm.interviewerNotes,
+        offerCtcLpa: isOfferUpdate && progressForm.offerCtcLpa > 0 ? progressForm.offerCtcLpa : undefined,
+      });
+      setPipeline((prev) => prev.map((p) => (p.id === editing.id ? updated : p)));
+      setEditing(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save candidate progress');
+    }
   };
 
   const handlePassAndAdvance = async () => {
     if (!editing || !nextSequentialStage) return;
-    const updated = await recruitmentService.advanceStage(editing.id, {
-      targetStageId: nextSequentialStage.stageId,
-      targetStageName: nextSequentialStage.stageName,
-      stageStatus:
-        nextSequentialStage.stageType === 'offer_released' ? 'offer_released' : 'scheduled',
-      score: progressForm.score,
-      interviewerNotes: progressForm.interviewerNotes,
-      offerCtcLpa:
-        nextSequentialStage.stageType === 'offer_released' ? progressForm.offerCtcLpa : undefined,
-    });
-    setPipeline((prev) => prev.map((p) => (p.id === editing.id ? updated : p)));
-    setEditing(null);
+    const parsedScore = progressForm.score.trim() ? Number(progressForm.score) : undefined;
+    try {
+      const updated = await recruitmentService.advanceStage(editing.id, {
+        targetStageId: nextSequentialStage.stageId,
+        targetStageName: nextSequentialStage.stageName,
+        stageStatus:
+          nextSequentialStage.stageType === 'offer_released' ? 'offer_released' : 'scheduled',
+        score: parsedScore !== undefined && Number.isFinite(parsedScore) ? parsedScore : undefined,
+        interviewerNotes: progressForm.interviewerNotes,
+        offerCtcLpa:
+          nextSequentialStage.stageType === 'offer_released' && progressForm.offerCtcLpa > 0
+            ? progressForm.offerCtcLpa
+            : undefined,
+      });
+      setPipeline((prev) => prev.map((p) => (p.id === editing.id ? updated : p)));
+      setEditing(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to advance candidate');
+    }
   };
 
   const handleOpenConfigureRounds = () => {
@@ -251,12 +274,15 @@ export function RecruitmentSelectionPage() {
     e.preventDefault();
     if (!selectedDrive) return;
     setSavingStages(true);
+    setError(null);
     try {
       const updatedDrive = await drivesService.updateStages(selectedDrive.id, draftStages);
       setDrives((prev) => prev.map((d) => (d.id === updatedDrive.id ? updatedDrive : d)));
       const refreshedPipeline = await recruitmentService.listPipeline(driveFilter);
       setPipeline(refreshedPipeline);
       setConfigOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update recruitment rounds');
     } finally {
       setSavingStages(false);
     }
@@ -900,7 +926,7 @@ export function RecruitmentSelectionPage() {
                 onChange={(e) => setAddForm({ ...addForm, studentBatch: e.target.value as BatchCohort })}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
-                {ACADEMIC_BATCHES.map((b) => (
+                {batches.map((b) => (
                   <option key={b} value={b}>
                     {b}
                   </option>
@@ -914,7 +940,8 @@ export function RecruitmentSelectionPage() {
                 min={0}
                 max={100}
                 value={addForm.score}
-                onChange={(e) => setAddForm({ ...addForm, score: Number(e.target.value) })}
+                onChange={(e) => setAddForm({ ...addForm, score: e.target.value })}
+                placeholder="Optional"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -1006,7 +1033,8 @@ export function RecruitmentSelectionPage() {
                 min={0}
                 max={100}
                 value={progressForm.score}
-                onChange={(e) => setProgressForm({ ...progressForm, score: Number(e.target.value) })}
+                onChange={(e) => setProgressForm({ ...progressForm, score: e.target.value })}
+                placeholder="Optional"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

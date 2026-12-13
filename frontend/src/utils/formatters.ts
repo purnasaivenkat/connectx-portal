@@ -25,21 +25,27 @@ export function exportToCsv(filename: string, rows: Record<string, string | numb
   if (!rows.length) return;
   const headers = Object.keys(rows[0]);
   const escapeCell = (val: string | number | boolean | undefined): string => {
-    const str = val === undefined || val === null ? '' : String(val);
-    if (/[",\n]/.test(str)) {
+    let str = val === undefined || val === null ? '' : String(val);
+    if (/^[=+\-@\t\r]/.test(str.trimStart())) {
+      str = `'${str}`;
+    }
+    if (/[",\n\r]/.test(str)) {
       return `"${str.replace(/"/g, '""')}"`;
     }
     return str;
   };
   const csvLines = [
-    headers.join(','),
+    headers.map((h) => escapeCell(h)).join(','),
     ...rows.map((row) => headers.map((h) => escapeCell(row[h])).join(',')),
   ];
-  const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const blob = new Blob([`\uFEFF${csvLines.join('\n')}`], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
   link.click();
-  URL.revokeObjectURL(url);
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

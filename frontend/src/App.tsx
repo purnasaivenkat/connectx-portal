@@ -1,16 +1,17 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { SystemConfigProvider } from '@/context/SystemConfigContext';
 import { AdminLayout } from '@/components/layout/AdminLayout';
-import { RequirePermission } from '@/components/ui';
+import { RequirePermission, ErrorBoundary, NotFoundPage } from '@/components/ui';
 import { LoginPage } from '@/pages/auth/LoginPage';
 import { DashboardPage } from '@/pages/dashboard/DashboardPage';
 import { StudentManagementPage } from '@/pages/students/StudentManagementPage';
 import { CompanyManagementPage } from '@/pages/companies/CompanyManagementPage';
 import { PlacementDrivesPage } from '@/pages/drives/PlacementDrivesPage';
+import { DriveSlotWorkspacePage } from '@/pages/drives/DriveSlotWorkspacePage';
 import { ApplicationsPage } from '@/pages/applications/ApplicationsPage';
 import { RecruitmentSelectionPage } from '@/pages/recruitment/RecruitmentSelectionPage';
-import { HackathonsHubPage } from '@/pages/hackathons/HackathonsHubPage';
 import { PlacementGuidelinesPage } from '@/pages/guidelines/PlacementGuidelinesPage';
 import { RagAssistantPage } from '@/pages/rag/RagAssistantPage';
 import { EmailAutomationPage } from '@/pages/emails/EmailAutomationPage';
@@ -33,20 +34,30 @@ function PortalRoutes() {
   }
 
   if (!user) {
-    return <LoginPage />;
+    return (
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    );
   }
 
   if (user.role === 'student') {
     return (
-      <Suspense
-        fallback={
-          <div className="flex min-h-screen items-center justify-center bg-white text-sm text-uai-navy">
-            Loading Student Portal...
-          </div>
-        }
-      >
-        <StudentPortalApp />
-      </Suspense>
+      <ErrorBoundary>
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center bg-white text-sm text-uai-navy">
+              <div className="flex flex-col items-center gap-2">
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-uai-royal border-t-transparent" />
+                <span>Loading Student Portal...</span>
+              </div>
+            </div>
+          }
+        >
+          <StudentPortalApp />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -87,6 +98,14 @@ function PortalRoutes() {
           }
         />
         <Route
+          path="/drives/:driveId"
+          element={
+            <RequirePermission permission="drives:read" fallbackMode="page">
+              <DriveSlotWorkspacePage />
+            </RequirePermission>
+          }
+        />
+        <Route
           path="/applications"
           element={
             <RequirePermission permission="applications:read" fallbackMode="page">
@@ -104,11 +123,7 @@ function PortalRoutes() {
         />
         <Route
           path="/hackathons"
-          element={
-            <RequirePermission permission="hackathons:read" fallbackMode="page">
-              <HackathonsHubPage />
-            </RequirePermission>
-          }
+          element={<Navigate to="/settings?tab=hackathons" replace />}
         />
         <Route
           path="/guidelines"
@@ -158,7 +173,7 @@ function PortalRoutes() {
             </RequirePermission>
           }
         />
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        <Route path="*" element={<NotFoundPage homePath="/dashboard" homeLabel="Back to Dashboard" />} />
       </Route>
     </Routes>
   );
@@ -166,11 +181,15 @@ function PortalRoutes() {
 
 export function App() {
   return (
-    <BrowserRouter>
-      <AuthProvider>
-        <PortalRoutes />
-      </AuthProvider>
-    </BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
+        <AuthProvider>
+          <SystemConfigProvider>
+            <PortalRoutes />
+          </SystemConfigProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </ErrorBoundary>
   );
 }
 

@@ -34,8 +34,8 @@ export interface PaginationParams {
   sortOrder?: 'asc' | 'desc';
 }
 
-export type AcademicCycle = '2025-26' | '2026-27' | '2027-28';
+export type AcademicCycle = string;
 
-export type BatchCohort = '2023-2027' | '2024-2028' | '2025-2029';
+export type BatchCohort = string;
 
-export const ACADEMIC_BATCHES: BatchCohort[] = ['2023-2027', '2024-2028', '2025-2029'];
+export const ACADEMIC_BATCHES: string[] = ['1st Year', '2nd Year', '3rd Year', '4th Year'];

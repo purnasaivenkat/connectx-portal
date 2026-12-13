@@ -5,8 +5,16 @@ dist/
 
 # Environment & secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!backend/.env.example
+*.pem
+*.key
+
+# Python & test caches
+.pytest_cache/
+__pycache__/
+*.pyc
 
 # OS & editor files
 .DS_Store

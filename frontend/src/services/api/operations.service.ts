@@ -1,18 +1,29 @@
 import {
   ACADEMIC_BATCHES,
+  type Achievement,
+  type AdminRole,
   type AnalyticsOverview,
   type AuditLogEntry,
+  type AuthUser,
+  type BrandingConfig,
   type CalendarEvent,
   type EmailAutomationRule,
   type EmailCampaign,
   type EmailLogEntry,
+  type EmailPreferencesConfig,
   type EmailTemplate,
+  type EmailTransportStatus,
   type EmailTriggerEvent,
   type Hackathon,
+  type HackathonRegistration,
+  type PermissionOverrides,
   type PlacementGuideline,
   type PlatformSettings,
   type RagChatMessage,
   type RagDocument,
+  type RegistrationConfig,
+  type StudentProfileFieldDef,
+  type SystemStructureConfig,
 } from '@/types';
 import { generateId, mockStore, simulateLatency } from '@/mocks/store';
 import { renderEmailTemplate } from '@/utils/emailAutomation';
@@ -40,12 +51,56 @@ export const hackathonsService = {
     item.status = status;
     return simulateLatency(item);
   },
+  async update(id: string, patch: Partial<Hackathon>): Promise<Hackathon> {
+    return apiRequest<Hackathon>(`/hackathons/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
   async remove(id: string): Promise<void> {
     if (!API_CONFIG.useMockApi) {
       await apiRequest(`/hackathons/${id}`, { method: 'DELETE' });
       return;
     }
     mockStore.hackathons = mockStore.hackathons.filter((h) => h.id !== id);
+  },
+  async register(
+    id: string,
+    payload: { teamName?: string; track?: string; memberEmails?: string[] } = {}
+  ): Promise<unknown> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest(`/hackathons/${id}/register`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
+    return simulateLatency({ id: generateId('hreg'), hackathonId: id });
+  },
+  async listMyRegistrations(): Promise<HackathonRegistration[]> {
+    if (!API_CONFIG.useMockApi) return apiRequest<HackathonRegistration[]>('/hackathons/my-registrations');
+    return simulateLatency([]);
+  },
+};
+
+export const achievementsService = {
+  async list(): Promise<Achievement[]> {
+    if (!API_CONFIG.useMockApi) return apiRequest<Achievement[]>('/achievements');
+    return simulateLatency([]);
+  },
+  async create(payload: Omit<Achievement, 'id' | 'createdAt'>): Promise<Achievement> {
+    return apiRequest<Achievement>('/achievements', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async update(id: string, patch: Partial<Achievement>): Promise<Achievement> {
+    return apiRequest<Achievement>(`/achievements/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+  async remove(id: string): Promise<void> {
+    await apiRequest(`/achievements/${id}`, { method: 'DELETE' });
   },
 };
 
@@ -55,19 +110,64 @@ export const guidelinesService = {
     return simulateLatency(mockStore.guidelines);
   },
   async create(
-    payload: Omit<PlacementGuideline, 'id' | 'updatedAt' | 'indexedInRag'>
+    payload: Omit<PlacementGuideline, 'id' | 'updatedAt' | 'indexedInRag'>,
+    attachmentFile?: File
   ): Promise<PlacementGuideline> {
     if (!API_CONFIG.useMockApi) {
+      if (attachmentFile) {
+        const formData = new FormData();
+        formData.append('title', payload.title);
+        formData.append('category', payload.category);
+        formData.append('version', payload.version);
+        formData.append('summary', payload.summary);
+        formData.append('content', payload.content);
+        formData.append('isPublishedToStudents', String(payload.isPublishedToStudents));
+        formData.append('attachment', attachmentFile);
+        return apiRequest<PlacementGuideline>('/guidelines', { method: 'POST', body: formData });
+      }
       return apiRequest<PlacementGuideline>('/guidelines', { method: 'POST', body: JSON.stringify(payload) });
     }
     const created: PlacementGuideline = {
       ...payload,
       id: generateId('gdl'),
+      attachmentFileName: attachmentFile?.name ?? payload.attachmentFileName,
       indexedInRag: payload.isPublishedToStudents,
       updatedAt: new Date().toISOString(),
     };
     mockStore.guidelines.unshift(created);
     return simulateLatency(created);
+  },
+  async update(
+    id: string,
+    payload: Partial<Omit<PlacementGuideline, 'id' | 'updatedAt' | 'indexedInRag'>>,
+    attachmentFile?: File
+  ): Promise<PlacementGuideline> {
+    if (!API_CONFIG.useMockApi) {
+      if (attachmentFile) {
+        const formData = new FormData();
+        if (payload.title !== undefined) formData.append('title', payload.title);
+        if (payload.category !== undefined) formData.append('category', payload.category);
+        if (payload.version !== undefined) formData.append('version', payload.version);
+        if (payload.summary !== undefined) formData.append('summary', payload.summary);
+        if (payload.content !== undefined) formData.append('content', payload.content);
+        if (payload.isPublishedToStudents !== undefined) {
+          formData.append('isPublishedToStudents', String(payload.isPublishedToStudents));
+        }
+        formData.append('attachment', attachmentFile);
+        return apiRequest<PlacementGuideline>(`/guidelines/${id}`, { method: 'PATCH', body: formData });
+      }
+      return apiRequest<PlacementGuideline>(`/guidelines/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+    }
+    const item = mockStore.guidelines.find((g) => g.id === id);
+    if (!item) throw new Error('Guideline not found');
+    Object.assign(item, payload, {
+      ...(attachmentFile ? { attachmentFileName: attachmentFile.name } : {}),
+      updatedAt: new Date().toISOString(),
+    });
+    return simulateLatency(item);
   },
   async togglePublish(id: string): Promise<PlacementGuideline> {
     if (!API_CONFIG.useMockApi) {
@@ -176,6 +276,52 @@ export interface TriggerEmailPayload {
 }
 
 export const emailsService = {
+  async getStatus(): Promise<EmailTransportStatus> {
+    if (!API_CONFIG.useMockApi) return apiRequest<EmailTransportStatus>('/emails/status');
+    return simulateLatency({
+      provider: 'log',
+      configured: true,
+      smtpHost: 'smtp.office365.com',
+      smtpPort: 587,
+      smtpUser: null,
+      fromAddress: 'placements@universalai.in',
+    });
+  },
+  async verifyConnection(): Promise<{ ok: boolean; provider: string; message: string }> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<{ ok: boolean; provider: string; message: string }>('/emails/verify', {
+        method: 'POST',
+      });
+    }
+    return simulateLatency({ ok: true, provider: 'log', message: 'Mock email transport active' });
+  },
+  async sendTestEmail(
+    to?: string
+  ): Promise<{ success: boolean; provider: string; messageId?: string; error?: string }> {
+    return apiRequest<{ success: boolean; provider: string; messageId?: string; error?: string }>(
+      '/emails/test',
+      {
+        method: 'POST',
+        body: JSON.stringify(to ? { to } : {}),
+      }
+    );
+  },
+  async getPreferences(): Promise<EmailPreferencesConfig> {
+    if (!API_CONFIG.useMockApi) return apiRequest<EmailPreferencesConfig>('/emails/preferences');
+    return simulateLatency({ deliveryMode: 'hybrid', digestHour: 18, digestEnabled: true });
+  },
+  async updatePreferences(prefs: EmailPreferencesConfig): Promise<EmailPreferencesConfig> {
+    return apiRequest<EmailPreferencesConfig>('/emails/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(prefs),
+    });
+  },
+  async dispatchDigest(): Promise<{ studentsEmailed: number; itemsBundled: number; failedCount: number }> {
+    return apiRequest<{ studentsEmailed: number; itemsBundled: number; failedCount: number }>(
+      '/emails/dispatch-digest',
+      { method: 'POST' }
+    );
+  },
   async listTemplates(): Promise<EmailTemplate[]> {
     if (!API_CONFIG.useMockApi) return apiRequest<EmailTemplate[]>('/emails/templates');
     return simulateLatency(mockStore.emailTemplates);
@@ -193,6 +339,18 @@ export const emailsService = {
     };
     mockStore.emailTemplates.unshift(created);
     return simulateLatency(created);
+  },
+  async updateTemplate(
+    id: string,
+    patch: Partial<Pick<EmailTemplate, 'name' | 'subject' | 'category' | 'bodyTemplate' | 'bodyPreview' | 'variables'>>
+  ): Promise<EmailTemplate> {
+    return apiRequest<EmailTemplate>(`/emails/templates/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+  async deleteTemplate(id: string): Promise<void> {
+    await apiRequest(`/emails/templates/${id}`, { method: 'DELETE' });
   },
   async listRules(): Promise<EmailAutomationRule[]> {
     if (!API_CONFIG.useMockApi) return apiRequest<EmailAutomationRule[]>('/emails/rules');
@@ -224,8 +382,20 @@ export const emailsService = {
     const entry = mockStore.emailLogs.find((l) => l.id === id);
     if (!entry) throw new Error('Email log entry not found');
     entry.status = 'sent';
-    entry.providerMessageId = `re_${generateId('resend')}`;
+    entry.providerMessageId = `msg_${generateId('email')}`;
     return simulateLatency(entry);
+  },
+  async rejectQueuedLog(id: string): Promise<EmailLogEntry> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<EmailLogEntry>(`/emails/logs/${id}/reject`, { method: 'PATCH' });
+    }
+    const entry = mockStore.emailLogs.find((l) => l.id === id);
+    if (!entry) throw new Error('Email log entry not found');
+    entry.status = 'skipped_rule_disabled';
+    return simulateLatency(entry);
+  },
+  async retryLog(id: string): Promise<EmailLogEntry> {
+    return apiRequest<EmailLogEntry>(`/emails/logs/${id}/retry`, { method: 'PATCH' });
   },
   async triggerAutomatedEmail(payload: TriggerEmailPayload): Promise<EmailLogEntry | null> {
     if (!API_CONFIG.useMockApi) {
@@ -277,32 +447,44 @@ export const emailsService = {
     name: string;
     templateId?: string;
     templateName?: string;
+    customSubject?: string;
+    customBody?: string;
     audienceLabel: string;
-    recipientCount: number;
+    batchFilter?: string;
+    driveId?: string;
+    recipientCount?: number;
     scheduledAt?: string;
-    createdBy: string;
+    createdBy?: string;
   }): Promise<EmailCampaign> {
     if (!API_CONFIG.useMockApi) {
       return apiRequest<EmailCampaign>('/emails/campaigns', { method: 'POST', body: JSON.stringify(payload) });
     }
     const template = mockStore.emailTemplates.find((t) => t.id === payload.templateId);
     const isScheduled = Boolean(payload.scheduledAt);
+    const count = payload.recipientCount ?? 0;
     const created: EmailCampaign = {
       id: generateId('cmp'),
       name: payload.name,
       templateId: payload.templateId || 'custom',
-      templateName: template?.name ?? payload.templateName ?? 'Custom Notification',
+      templateName: template?.name ?? payload.templateName ?? 'Custom Broadcast',
       audienceLabel: payload.audienceLabel,
-      recipientCount: payload.recipientCount,
-      deliveredCount: isScheduled ? 0 : payload.recipientCount,
+      batchFilter: payload.batchFilter,
+      driveId: payload.driveId,
+      customSubject: payload.customSubject,
+      customBody: payload.customBody,
+      recipientCount: count,
+      deliveredCount: isScheduled ? 0 : count,
       openRatePercent: 0,
       status: isScheduled ? 'scheduled' : 'sent',
       scheduledAt: payload.scheduledAt,
       sentAt: isScheduled ? undefined : new Date().toISOString(),
-      createdBy: payload.createdBy,
+      createdBy: payload.createdBy ?? 'Admin',
     };
     mockStore.emailCampaigns.unshift(created);
     return simulateLatency(created, 220);
+  },
+  async deleteCampaign(id: string): Promise<void> {
+    await apiRequest(`/emails/campaigns/${id}`, { method: 'DELETE' });
   },
 };
 
@@ -430,7 +612,164 @@ export const analyticsService = {
   },
 };
 
+export interface CreateStaffUserPayload {
+  email: string;
+  prefix?: string;
+  fullName: string;
+  role: AdminRole;
+  department?: string;
+  designation?: string;
+  password: string;
+  permissionOverrides?: PermissionOverrides;
+}
+
 export const settingsService = {
+  async getPublicConfig(): Promise<SystemStructureConfig> {
+    if (!API_CONFIG.useMockApi) return apiRequest<SystemStructureConfig>('/public-config');
+    return simulateLatency({
+      batches: ACADEMIC_BATCHES,
+      departments: ['Computer Science & AI', 'Data Science & Analytics', 'Business & FinTech'],
+      designations: ['TPO Head', 'Placement Officer', 'Placement Coordinator', 'Faculty Coordinator'],
+      studentProfileFields: [
+        {
+          key: 'githubUrl',
+          label: 'GitHub Repository / Profile URL',
+          section: 'Coding & Developer Profiles',
+          fieldType: 'url',
+          placeholder: 'https://github.com/username',
+          required: false,
+          enabled: true,
+          isCore: true,
+        },
+        {
+          key: 'linkedinUrl',
+          label: 'LinkedIn Profile URL',
+          section: 'Coding & Developer Profiles',
+          fieldType: 'url',
+          placeholder: 'https://linkedin.com/in/username',
+          required: false,
+          enabled: true,
+          isCore: true,
+        },
+      ],
+      branding: {
+        shortName: 'ConnectX',
+        fullName: 'Universal AI University',
+        subtitle: 'ConnectX Placement Portal',
+        logoUrl: '/connectx-logo.jpeg',
+      },
+      academicCycle: '2026-27',
+    });
+  },
+  async getStructure(): Promise<SystemStructureConfig> {
+    if (!API_CONFIG.useMockApi) return apiRequest<SystemStructureConfig>('/settings/structure');
+    return settingsService.getPublicConfig();
+  },
+  async updateBatches(batches: string[]): Promise<{ batches: string[] }> {
+    return apiRequest<{ batches: string[] }>('/settings/batches', {
+      method: 'PUT',
+      body: JSON.stringify({ batches }),
+    });
+  },
+  async updateDepartments(departments: string[]): Promise<{ departments: string[] }> {
+    return apiRequest<{ departments: string[] }>('/settings/departments', {
+      method: 'PUT',
+      body: JSON.stringify({ departments }),
+    });
+  },
+  async updateDesignations(designations: string[]): Promise<{ designations: string[] }> {
+    return apiRequest<{ designations: string[] }>('/settings/designations', {
+      method: 'PUT',
+      body: JSON.stringify({ designations }),
+    });
+  },
+  async updateProfileFields(fields: StudentProfileFieldDef[]): Promise<{ fields: StudentProfileFieldDef[] }> {
+    return apiRequest<{ fields: StudentProfileFieldDef[] }>('/settings/profile-fields', {
+      method: 'PUT',
+      body: JSON.stringify({ fields }),
+    });
+  },
+  async updateBranding(branding: BrandingConfig): Promise<BrandingConfig> {
+    return apiRequest<BrandingConfig>('/settings/branding', {
+      method: 'PUT',
+      body: JSON.stringify(branding),
+    });
+  },
+  async getRegistrationCode(): Promise<RegistrationConfig> {
+    if (!API_CONFIG.useMockApi) return apiRequest<RegistrationConfig>('/settings/registration-code');
+    return simulateLatency({
+      enabled: true,
+      secretCode: 'CONNECTX-2026',
+      keys: [
+        {
+          id: 'default-key',
+          code: 'CONNECTX-2026',
+          label: 'Default Student Enrollment Key',
+          batch: ACADEMIC_BATCHES[0],
+          department: 'Computer Science & AI',
+          degree: 'B.Tech',
+          university: 'Universal AI University',
+          section: '',
+          active: true,
+        },
+      ],
+    });
+  },
+  async updateRegistrationCode(cfg: RegistrationConfig): Promise<RegistrationConfig> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<RegistrationConfig>('/settings/registration-code', {
+        method: 'PUT',
+        body: JSON.stringify(cfg),
+      });
+    }
+    return simulateLatency(cfg);
+  },
+  async resetStructure(key: string): Promise<SystemStructureConfig> {
+    return apiRequest<SystemStructureConfig>('/settings/structure/reset', {
+      method: 'POST',
+      body: JSON.stringify({ key }),
+    });
+  },
+  async listUsers(): Promise<AuthUser[]> {
+    if (!API_CONFIG.useMockApi) return apiRequest<AuthUser[]>('/settings/users');
+    return simulateLatency(
+      mockStore.users
+        .filter((u) => u.role !== 'student')
+        .map(({ password: _, ...rest }) => rest)
+    );
+  },
+  async createUser(payload: CreateStaffUserPayload): Promise<AuthUser> {
+    return apiRequest<AuthUser>('/settings/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async updateUser(
+    id: string,
+    patch: {
+      prefix?: string;
+      fullName?: string;
+      role?: AdminRole;
+      department?: string;
+      designation?: string;
+      isActive?: boolean;
+      permissionOverrides?: PermissionOverrides;
+    }
+  ): Promise<AuthUser> {
+    return apiRequest<AuthUser>(`/settings/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+  async resetUserPassword(id: string, password: string): Promise<void> {
+    await apiRequest(`/settings/users/${id}/password`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+  async deleteUser(id: string): Promise<void> {
+    await apiRequest(`/settings/users/${id}`, { method: 'DELETE' });
+  },
   async getSettings(): Promise<PlatformSettings> {
     if (!API_CONFIG.useMockApi) return apiRequest<PlatformSettings>('/settings');
     return simulateLatency(mockStore.settings);

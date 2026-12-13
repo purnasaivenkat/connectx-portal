@@ -1,106 +1,68 @@
 # ConnectX Shared API Contract & Database Alignment
 
-This document defines the shared API endpoints, authentication/RBAC model, and PostgreSQL/Supabase entity schemas used across:
-- **ConnectX Frontend** (`frontend/` — unified Admin Portal + Student Portal)
-- **ConnectX Backend** (`backend/` — Node.js + Express)
-- **ConnectX Database** (`db/` — Supabase PostgreSQL & Storage)
-
-See the full platform diagram in [mermaid-diagram-2026-12-07-115256.png](mermaid-diagram-2026-12-07-115256.png).
+API endpoints, authentication/RBAC model, and PostgreSQL/Supabase entity contracts shared across:
+- **Frontend** (`frontend/` — unified Admin Portal + Student Portal)
+- **Backend** (`backend/` — Node.js + Express)
+- **Database** (`db/` — Supabase PostgreSQL & Storage)
 
 ---
 
-## 1. Unified Authentication & RBAC (Shared)
+## 1. Unified Authentication, Registration Secret Code & RBAC
 
-There is **no separate admin database or auth provider**. Both portal views authenticate against the unified Supabase Auth + Express JWT authorization layer.
+Both portal views authenticate against the shared Supabase Auth + Express JWT layer (`requireAuth`).
 
-- `POST /api/v1/auth/login` -> `{ email, password }` -> returns `AuthSession` (`accessToken`, `user: { id, email, fullName, role, ... }`)
-- `GET /api/v1/auth/me` -> returns current authenticated `AuthUser`
-- `POST /api/v1/auth/logout` -> revokes session
+- `POST /api/v1/auth/login` -> `{ email, password }` -> returns `AuthSession`.
+- `POST /api/v1/auth/register` -> `{ fullName, email, password, rollNumber?, batch?, department?, branch?, secretCode? }` -> validates Admin-configured secret registration code (`system_settings['registration_config']`), creates a `student` user (`verification_status = 'pending'`), and returns `AuthSession`.
+- `GET /api/v1/auth/me` | `PATCH /api/v1/auth/me` | `POST /api/v1/auth/change-password` | `POST /api/v1/auth/refresh` | `POST /api/v1/auth/logout`
 
 ### Role Contract (`UserRole`)
 | Role | Portal View | Notes |
 | --- | --- | --- |
-| `student` | Student Portal | Student dashboard, opportunities, eligibility checker, profile, hackathons |
-| `super_admin` | Admin Portal (full) | TPO Head; full RBAC + settings control |
-| `placement_officer` | Admin Portal | Manages drives, companies, recruitment rounds, emails, verification |
+| `student` | Student Portal | Self-service profile (batch & stream locked to Admin), PDF resume, slots, offers, hackathons, achievements |
+| `super_admin` | Admin Portal (full) | TPO Head; full RBAC, batches/departments/fields, registration secret code & platform governance |
+| `placement_officer` | Admin Portal | Companies, drives/slots, recruitment rounds, emails, student approval & verification |
 | `coordinator` | Admin Portal (scoped) | Drive coordination, scheduling, applications, hackathons |
 | `faculty_viewer` | Admin Portal (read-only) | Views analytics, drives, and reports |
 
 ---
 
-## 2. Shared REST Endpoints (`/api/v1`)
+## 2. Core REST Endpoints (`/api/v1`)
 
-### Student Records (Student APIs)
-- `GET /students` — Admin lists/filters students (`batch`, `verificationStatus`, `placementStatus`, `search`)
-- `POST /students` — Admin creates student record
-- `PATCH /students/:id/verify` — Admin verifies or flags academic/resume record (`verificationStatus`)
-- `PATCH /students/:id` — Admin updates placement or record metadata
+### Public Config & Realtime Updates
+- `GET /public-config` — Returns `batches`, `departments`, `studentProfileFields`, `branding`, `academicCycle`, `institutionName`, and boolean `registrationCodeRequired` (secret code string is never exposed).
+- `GET /events/stream` — Authenticated Server-Sent Events (`settings_changed`, `directory_changed`, `staff_changed`, `drives_changed`).
 
-### Companies, Placement Drives & Dynamic Rounds (Company & Drive APIs + Eligibility Engine)
+### Student Records (`students`)
+- `GET /students` | `POST /students` | `POST /students/bulk` | `POST /students/upload` | `GET /students/template`
+- `PATCH /students/:id/verify` — Admin approves (`verified`), resets (`pending`), or flags (`flagged`) student registrations/records.
+- `PATCH /students/:id` | `POST /students/:id/password` | `DELETE /students/:id`
+- `GET /students/me` | `PATCH /students/me` (blocks student edits to Admin-locked `batch`/`department`/`branch`) | `POST /students/me/resume` (PDF only)
+- `GET /students/me/notifications` | `PATCH /students/me/notifications/:id/read`
+
+### Companies, Placement Drives & Unified Slot Workspace
 - `GET /companies` | `POST /companies` | `PATCH /companies/:id` | `DELETE /companies/:id`
 - `GET /drives` | `POST /drives` | `PATCH /drives/:id` | `DELETE /drives/:id`
-- `PUT /drives/:id/stages` — Configure company-specific `RecruitmentStage[]` (`stageId`, `stageName`, `stageOrder`, `stageType`, `isActive`)
-- `POST /drives/:id/check-eligibility` — Shared Eligibility Engine endpoint
+- `GET /drives/:id/workspace` | `GET /drives/:id/eligible-students` | `POST /drives/:id/enroll` | `PUT /drives/:id/stages` | `POST /drives/:id/check-eligibility`
 
 ### Applications & Dynamic Recruitment Pipeline
-- `GET /applications` — Admin filters by `driveId`, `status`, `batch`, `search`
-- `POST /applications` — Submit/record application (triggers `application_submitted` & `eligibility_evaluated` emails)
-- `PATCH /applications/bulk-status` — Bulk shortlist / reject (triggers `shortlisted` / `round_failed` emails)
-- `GET /recruitment/pipeline` — Stage-wise candidates using drive's dynamic `recruitmentStages`
-- `POST /recruitment/pipeline` — Add shortlisted candidate to initial dynamic round (triggers `shortlisted` email)
-- `PATCH /recruitment/pipeline/:id/stage` — Advance candidate stage, update `CandidateStageStatus`, score, notes, or release offer, appending `CandidateStageHistory` and triggering stage-specific emails
-- `GET /recruitment/pipeline/:id/history` — Candidate's full stage progression history
+- `GET /applications` | `GET /applications/me` | `POST /applications` (tailored slot PDF or default profile PDF fallback; reactivates withdrawn rows) | `POST /applications/:id/resume` | `PATCH /applications/bulk-status` | `PATCH /applications/:id/withdraw`
+- `GET /recruitment/pipeline` | `GET /recruitment/my-pipeline` | `POST /recruitment/pipeline` | `PATCH /recruitment/pipeline/:id/stage` | `POST /recruitment/pipeline/:id/respond-offer` | `GET /recruitment/pipeline/:id/history` | `DELETE /recruitment/pipeline/:id`
 
-### Event-Driven Email Automation (Notification Service + Resend)
-- `GET /emails/templates` | `POST /emails/templates`
-- `GET /emails/rules` | `PATCH /emails/rules/:id` — Enable/disable lifecycle triggers, bind templates, require approval
-- `POST /emails/trigger` — Dispatch rendered automated email via Resend
-- `GET /emails/logs` | `PATCH /emails/logs/:id/approve` — View delivery logs & approve queued emails
-- `GET /emails/campaigns` | `POST /emails/campaigns`
+### Email Automation & Daily Digest (`/emails`)
+- `GET /emails/status` | `POST /emails/verify` | `POST /emails/test`
+- `GET /emails/preferences` | `PUT /emails/preferences` | `POST /emails/dispatch-digest`
+- `GET /emails/templates` | `POST /emails/templates` | `PATCH /emails/templates/:id` | `DELETE /emails/templates/:id`
+- `GET /emails/rules` | `PATCH /emails/rules/:id` | `POST /emails/trigger`
+- `GET /emails/logs` | `PATCH /emails/logs/:id/approve` | `PATCH /emails/logs/:id/reject`
+- `GET /emails/campaigns` | `POST /emails/campaigns` | `DELETE /emails/campaigns/:id`
 
-### Hackathons, Guidelines, RAG, Calendar, Analytics & Settings
-- `GET /hackathons` | `POST /hackathons` | `PATCH /hackathons/:id` | `DELETE /hackathons/:id`
-- `GET /guidelines` | `POST /guidelines` | `PATCH /guidelines/:id/toggle-publish` | `DELETE /guidelines/:id`
-- `GET /rag/documents` | `POST /rag/documents` | `POST /rag/query`
-- `GET /calendar/events` | `POST /calendar/events` | `PATCH /calendar/events/:id`
+### Hackathons, Achievements, Guidelines, RAG (Future Scope), Calendar, Analytics & Settings
+- `GET /hackathons` | `POST /hackathons` *(supports `imageUrl` & `externalLink`)* | `POST /hackathons/:id/register` | `PATCH /hackathons/:id` | `DELETE /hackathons/:id`
+- `GET /achievements` | `POST /achievements` *(supports `imageUrl`)* | `PATCH /achievements/:id` | `DELETE /achievements/:id`
+- `GET /guidelines` | `POST /guidelines` | `PATCH /guidelines/:id` | `PATCH /guidelines/:id/toggle-publish` | `DELETE /guidelines/:id`
+- `GET /rag/documents` | `POST /rag/documents` | `POST /rag/query` *(Future Scope — Phase 2 pgvector pipeline)*
+- `GET /calendar/events` | `POST /calendar/events` | `PATCH /calendar/events/:id` | `DELETE /calendar/events/:id`
 - `GET /analytics/overview`
 - `GET /settings` | `PATCH /settings` | `GET /audit-logs`
-
----
-
-## 3. Standard Response Envelope & Backend Handoff Payloads
-
-Every Node.js + Express endpoint MUST return the shared `ApiResponse<T>` envelope (or `204 No Content` for `DELETE`):
-
-```json
-{
-  "success": true,
-  "data": {},
-  "message": "Optional status note",
-  "timestamp": "2026-12-13T09:00:00.000Z"
-}
-```
-
-Error responses MUST return an HTTP 4xx/5xx status with:
-
-```json
-{
-  "success": false,
-  "code": "VALIDATION_ERROR",
-  "message": "Human-readable error description"
-}
-```
-
-### Key Payloads for Backend Implementation
-- `POST /api/v1/auth/register` -> `{ fullName, email, password, rollNumber?, batch? }` -> creates a `student` user in Supabase Auth + `user_profiles` + `students` and returns `AuthSession`.
-- `POST /api/v1/drives` / `PUT /api/v1/drives/:id/stages` -> accepts `recruitmentStages: RecruitmentStage[]` (`stageId`, `driveId`, `stageName`, `stageOrder`, `stageType`, `isActive`).
-- `PATCH /api/v1/recruitment/pipeline/:id/stage` -> `{ targetStageId, targetStageName, stageStatus, score?, interviewerNotes?, offerCtcLpa? }` -> updates `recruitment_pipeline`, appends `candidate_stage_history`, and invokes `Notification Service` (`Resend`).
-- `POST /api/v1/emails/trigger` -> `{ triggerEvent, recipientEmail, recipientName, companyName, driveTitle, roundName?, variables }` -> evaluates `email_automation_rules` + `email_templates`, dispatches via Resend when `enabled && !requireApproval`, and writes to `email_logs`.
-
----
-
-## 4. Switching from Mock Data to Live Express API
-
-1. All mock stores live in `frontend/src/mocks/`.
-2. All API calls (both Admin Portal and Student Portal views) go through `frontend/src/services/api/` modules matching `backend/src/routes/api.endpoints.ts`.
-3. Toggle `VITE_USE_MOCK_API=false` and set `VITE_API_BASE_URL=http://localhost:4000/api/v1` in `frontend/.env` to connect directly to the Node.js + Express backend without changing any UI component.
+- `GET /settings/structure` | `GET/PUT /settings/batches` | `GET/PUT /settings/departments` | `GET/PUT /settings/designations` | `GET/PUT /settings/profile-fields` | `GET/PUT /settings/branding` | `GET/PUT /settings/registration-code` | `POST /settings/structure/reset`
+- `GET/POST /settings/users` | `PATCH /settings/users/:id` | `POST /settings/users/:id/password` | `DELETE /settings/users/:id`

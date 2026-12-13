@@ -158,6 +158,55 @@ export const applicationsService = {
     }
     return simulateLatency(updated);
   },
+
+  async listMine(): Promise<Application[]> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<Application[]>('/applications/me');
+    }
+    return simulateLatency(mockStore.applications);
+  },
+
+  async createWithResume(formData: FormData): Promise<Application> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<Application>('/applications', {
+        method: 'POST',
+        body: formData,
+      });
+    }
+    return this.create({
+      driveId: String(formData.get('driveId') ?? ''),
+      driveTitle: String(formData.get('driveTitle') ?? ''),
+      companyName: String(formData.get('companyName') ?? ''),
+      studentId: formData.get('studentId') ? String(formData.get('studentId')) : undefined,
+      studentName: String(formData.get('studentName') ?? 'Student'),
+      studentRollNumber: String(formData.get('studentRollNumber') ?? 'UAI'),
+      studentBatch: (String(formData.get('studentBatch') ?? '2023-2027') as BatchCohort),
+      studentCgpa: Number(formData.get('studentCgpa') ?? 0),
+      currentRound: String(formData.get('currentRound') ?? 'Application Submitted'),
+      eligibilityPassed: true,
+    });
+  },
+
+  async uploadSlotResume(applicationId: string, file: File): Promise<Application> {
+    const formData = new FormData();
+    formData.append('resume', file);
+    return apiRequest<Application>(`/applications/${applicationId}/resume`, {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
+  async withdraw(id: string): Promise<Application> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<Application>(`/applications/${id}/withdraw`, {
+        method: 'PATCH',
+      });
+    }
+    const app = mockStore.applications.find((a) => a.id === id);
+    if (!app) throw new Error('Application not found');
+    app.status = 'withdrawn';
+    return simulateLatency(app);
+  },
 };
 
 function syncDriveCounters(driveId: string) {
@@ -355,5 +404,29 @@ export const recruitmentService = {
     });
 
     return simulateLatency(item);
+  },
+
+  async listMyPipeline(): Promise<CandidatePipelineItem[]> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<CandidatePipelineItem[]>('/recruitment/my-pipeline');
+    }
+    return simulateLatency(mockStore.pipeline);
+  },
+
+  async respondToOffer(
+    id: string,
+    action: 'offer_accepted' | 'offer_declined'
+  ): Promise<{ id: string; overallStatus: string }> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<{ id: string; overallStatus: string }>(`/recruitment/pipeline/${id}/respond-offer`, {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      });
+    }
+    const item = mockStore.pipeline.find((p) => p.id === id);
+    if (!item) throw new Error('Pipeline candidate not found');
+    item.overallStatus = action;
+    item.stageStatus = action;
+    return simulateLatency({ id, overallStatus: action });
   },
 };

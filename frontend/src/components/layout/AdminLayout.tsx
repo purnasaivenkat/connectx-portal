@@ -19,11 +19,11 @@ import {
   Menu,
   Settings,
   ShieldCheck,
-  Trophy,
   X,
 } from 'lucide-react';
 import type { AdminRole, Permission } from '@/types';
 import { useAuth } from '@/context/AuthContext';
+import { useSystemConfig } from '@/context/SystemConfigContext';
 import { getRoleLabel, ROLE_DEFINITIONS } from '@/rbac/permissions';
 import { API_CONFIG } from '@/services/api';
 import { cn } from '@/utils/cn';
@@ -59,9 +59,8 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    title: 'Engagement & Knowledge',
+    title: 'Knowledge & Policy',
     items: [
-      { label: 'Hackathons Hub', to: '/hackathons', icon: Trophy, permission: 'hackathons:read' },
       { label: 'Placement Guidelines', to: '/guidelines', icon: BookOpen, permission: 'guidelines:read' },
       { label: 'RAG Assistant', to: '/rag-assistant', icon: Bot, permission: 'rag:query' },
     ],
@@ -84,6 +83,7 @@ const NAV_GROUPS: NavGroup[] = [
 
 export function AdminLayout() {
   const { user, can, logout, switchDemoRole } = useAuth();
+  const { branding } = useSystemConfig();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
@@ -98,14 +98,24 @@ export function AdminLayout() {
       {/* University Brand Header */}
       <div className="flex h-16 items-center justify-between border-b border-white/12 px-4">
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-uai-royal font-bold text-white shadow-xs ring-1 ring-white/20">
-            CX
-            <span className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-uai-navy bg-uai-green" />
+          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-0.5 shadow-xs ring-1 ring-white/25">
+            <img
+              src={branding.logoUrl || '/connectx-logo.jpeg'}
+              alt={branding.shortName || 'ConnectX'}
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = '/connectx-logo.jpeg';
+              }}
+              className="h-full w-full rounded-lg object-cover"
+            />
           </div>
           {(!collapsed || isMobile) && (
             <div className="min-w-0">
-              <p className="truncate text-sm font-bold tracking-tight text-white">ConnectX Admin</p>
-              <p className="truncate text-[11px] font-semibold text-uai-green">Universal AI University</p>
+              <p className="truncate text-sm font-bold tracking-tight text-white">
+                {branding.shortName || 'ConnectX'} Admin
+              </p>
+              <p className="truncate text-[11px] font-medium text-blue-200">
+                {branding.fullName || 'Universal AI University'}
+              </p>
             </div>
           )}
         </div>
@@ -124,6 +134,7 @@ export function AdminLayout() {
             onClick={() => setCollapsed((c) => !c)}
             className="hidden rounded-lg p-1.5 text-white/80 hover:bg-uai-navy-soft hover:text-white lg:inline-flex cursor-pointer"
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
@@ -155,8 +166,8 @@ export function AdminLayout() {
                         cn(
                           'group flex items-center gap-3 rounded-lg border-l-[3px] px-2.5 py-2 text-sm font-medium transition-all duration-150',
                           isActive
-                            ? 'border-uai-green bg-uai-royal/90 text-white shadow-xs'
-                            : 'border-transparent text-white/90 hover:border-uai-green/60 hover:bg-uai-royal/30 hover:text-white',
+                            ? 'border-blue-300 bg-[#1D4ED8] text-white'
+                            : 'border-transparent text-white/85 hover:border-blue-300/60 hover:bg-[#14325E] hover:text-white',
                           collapsed && !isMobile && 'justify-center border-l-0 px-2'
                         )
                       }
@@ -167,8 +178,8 @@ export function AdminLayout() {
                             className={cn(
                               'h-4 w-4 shrink-0 transition-colors duration-150',
                               isActive
-                                ? 'text-uai-green'
-                                : 'text-white/90 group-hover:text-uai-green'
+                                ? 'text-white'
+                                : 'text-blue-200/80 group-hover:text-white'
                             )}
                           />
                           {(!collapsed || isMobile) && <span className="truncate">{item.label}</span>}
@@ -192,7 +203,7 @@ export function AdminLayout() {
               <span className="inline-flex h-2 w-2 rounded-full bg-uai-green" />
             </div>
             <p className="mt-1 text-[11px] text-white/75">
-              {API_CONFIG.useMockApi ? 'Mock Data Adapter Active' : 'Express API Connected'}
+              {API_CONFIG.useMockApi ? 'Offline Preview Mode' : 'Placement Cell Online'}
             </p>
           </div>
         </div>
@@ -201,7 +212,7 @@ export function AdminLayout() {
   );
 
   return (
-    <div className="flex min-h-screen bg-white">
+    <div className="flex min-h-screen bg-[#F8FAFC]">
       {/* Desktop Sidebar */}
       <aside
         className={cn(
@@ -214,7 +225,15 @@ export function AdminLayout() {
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div
+          className="fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setMobileOpen(false);
+          }}
+        >
           <div
             className="fixed inset-0 bg-uai-navy/60 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
@@ -225,50 +244,52 @@ export function AdminLayout() {
 
       {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Official University Olive-Green & Cobalt-Blue Top Strip */}
-        <div className="hidden h-7 items-center justify-between bg-uai-olive px-6 text-[11px] font-medium text-white sm:flex">
-          <span>Universal AI University • Karjat, Mumbai — Training & Placement Cell</span>
-          <span className="text-white/90">ConnectX Placement Portal (Admin)</span>
+        <div className="hidden h-7 items-center justify-between bg-[#07142B] px-6 text-[11px] font-medium text-blue-100 sm:flex">
+          <span>Universal AI University • Training &amp; Placement Cell</span>
+          <span className="text-blue-200">ConnectX Placement Portal</span>
         </div>
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-uai-border bg-white px-4 sm:px-6">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="rounded-lg p-2 text-uai-navy hover:bg-uai-canvas lg:hidden"
+              className="rounded-lg p-2 text-uai-navy hover:bg-slate-100 lg:hidden"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="hidden items-center gap-2 sm:flex">
-              <span className="inline-block h-2 w-2 rounded-full bg-uai-green" />
-              <span className="text-xs font-medium text-uai-royal">Universal AI University</span>
-              <span className="text-slate-300">/</span>
-              <span className="text-sm font-semibold text-uai-navy">
+            <div className="flex items-center gap-2">
+              <span className="hidden h-2 w-2 rounded-full bg-[#1D4ED8] sm:inline-block" />
+              <span className="hidden text-xs font-medium text-slate-500 sm:inline">Admin Portal</span>
+              <span className="hidden text-slate-300 sm:inline">/</span>
+              <span className="text-sm font-semibold text-[#0B1E3D]">
                 {currentNavItem?.label ?? 'Dashboard'}
+                {location.pathname.startsWith('/drives/') ? ' / Company Slot Workspace' : ''}
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                void switchDemoRole('student').then(() => navigate('/'));
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-uai-royal/40 bg-white px-2.5 py-1 text-xs font-semibold text-uai-royal hover:bg-uai-royal-tint cursor-pointer"
-              title="Switch to Student Portal view"
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Student Portal</span>
-            </button>
+            {API_CONFIG.useMockApi && (
+              <button
+                type="button"
+                onClick={() => {
+                  void switchDemoRole('student').then(() => navigate('/'));
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-uai-royal/40 bg-white px-2.5 py-1 text-xs font-semibold text-uai-royal hover:bg-uai-royal-tint cursor-pointer"
+                title="Switch to Student Portal view"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Student Portal</span>
+              </button>
+            )}
 
             <Badge variant={API_CONFIG.useMockApi ? 'info' : 'success'} className="hidden md:inline-flex">
-              {API_CONFIG.useMockApi ? 'Mock Service Mode' : 'Live API Mode'}
+              {API_CONFIG.useMockApi ? 'Preview Mode' : 'Live Portal'}
             </Badge>
 
-            {/* RBAC Role Switcher (Demo convenience for testing role permissions) */}
-            {user && (
+            {/* RBAC Role Switcher (Demo convenience only in mock mode) */}
+            {user && API_CONFIG.useMockApi && (
               <div className="flex items-center gap-1.5 rounded-lg border border-uai-border bg-uai-canvas px-2 py-1">
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-uai-royal" />
                 <span className="hidden text-[11px] font-medium text-slate-600 sm:inline">Role:</span>
@@ -290,11 +311,25 @@ export function AdminLayout() {
             {/* User Pill */}
             {user && (
               <div className="flex items-center gap-2.5 border-l border-uai-border pl-3">
-                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-uai-navy text-xs font-bold text-white ring-2 ring-uai-green/40">
-                  {user.avatarInitials}
-                </div>
+                {user.profilePicUrl ? (
+                  <img
+                    src={user.profilePicUrl}
+                    alt={user.fullName}
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).style.display = 'none';
+                    }}
+                    className="h-8 w-8 rounded-full object-cover ring-2 ring-uai-royal/40"
+                  />
+                ) : (
+                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-uai-navy text-xs font-bold text-white ring-2 ring-uai-royal/40">
+                    {user.avatarInitials}
+                  </div>
+                )}
                 <div className="hidden text-left sm:block">
-                  <p className="text-xs font-semibold text-uai-navy leading-tight">{user.fullName}</p>
+                  <p className="text-xs font-semibold text-uai-navy leading-tight">
+                    {user.prefix ? `${user.prefix} ` : ''}
+                    {user.fullName}
+                  </p>
                   <p className="text-[11px] text-slate-500 leading-tight">{getRoleLabel(user.role)}</p>
                 </div>
                 <button
@@ -302,6 +337,7 @@ export function AdminLayout() {
                   onClick={() => void logout()}
                   className="ml-1 rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                   title="Sign out"
+                  aria-label="Sign out"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
@@ -311,7 +347,7 @@ export function AdminLayout() {
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8">
-          {user && user.role !== 'super_admin' && user.role !== 'placement_officer' && (
+          {API_CONFIG.useMockApi && user && user.role !== 'super_admin' && user.role !== 'placement_officer' && (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-uai-border bg-uai-royal-tint/60 px-4 py-2.5 text-xs text-uai-navy">
               <span>
                 Signed in with <strong>{getRoleLabel(user.role)}</strong> permissions — some Add/Create actions are restricted by RBAC.

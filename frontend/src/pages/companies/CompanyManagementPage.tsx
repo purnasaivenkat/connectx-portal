@@ -1,17 +1,24 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Briefcase, Building2, ExternalLink, Mail, MapPin, Phone, Plus, Search, Trash2 } from 'lucide-react';
+import { Briefcase, Building2, Edit3, ExternalLink, Mail, MapPin, Phone, Plus, Search, Trash2 } from 'lucide-react';
 import type { Company, CompanyTier } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { companiesService } from '@/services/api';
-import { Badge, Button, Card, EmptyState, Modal, PageHeader } from '@/components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader } from '@/components/ui';
 
 export function CompanyManagementPage() {
   const { can } = useAuth();
   const [companies, setCompanies] = useState<Company[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [tier, setTier] = useState<CompanyTier | 'ALL'>('ALL');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Company | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const [form, setForm] = useState({
     name: '',
@@ -27,47 +34,111 @@ export function CompanyManagementPage() {
     notes: '',
   });
 
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(search), 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
+
   const loadCompanies = async () => {
-    const data = await companiesService.list(search, tier);
-    setCompanies(data);
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await companiesService.list(debouncedSearch, tier);
+      setCompanies(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load companies');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     void loadCompanies();
-  }, [search, tier]);
+  }, [debouncedSearch, tier]);
+
+  const openEditCompany = (c: Company) => {
+    setEditingCompanyId(c.id);
+    setForm({
+      name: c.name,
+      industry: c.industry,
+      tier: c.tier,
+      website: c.website || '',
+      hqLocation: c.hqLocation || '',
+      hrContactName: c.hrContactName || '',
+      hrContactEmail: c.hrContactEmail || '',
+      hrContactPhone: c.hrContactPhone || '',
+      avgCtcLpa: c.avgCtcLpa,
+      mouSigned: c.mouSigned,
+      notes: c.notes || '',
+    });
+    setCreateOpen(true);
+  };
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    const created = await companiesService.create({
-      ...form,
-      status: form.mouSigned ? 'active' : 'onboarding',
-    });
-    setCompanies((prev) => [created, ...prev]);
-    setCreateOpen(false);
-    setForm({
-      name: '',
-      industry: '',
-      tier: 'dream',
-      website: '',
-      hqLocation: '',
-      hrContactName: '',
-      hrContactEmail: '',
-      hrContactPhone: '',
-      avgCtcLpa: 14,
-      mouSigned: false,
-      notes: '',
-    });
+    if (saving) return;
+    setError(null);
+    setSaving(true);
+    try {
+      if (editingCompanyId) {
+        const updated = await companiesService.update(editingCompanyId, {
+          ...form,
+          status: form.mouSigned ? 'active' : 'onboarding',
+        });
+        setCompanies((prev) => prev.map((c) => (c.id === editingCompanyId ? updated : c)));
+      } else {
+        const created = await companiesService.create({
+          ...form,
+          status: form.mouSigned ? 'active' : 'onboarding',
+        });
+        setCompanies((prev) => [created, ...prev]);
+      }
+      setCreateOpen(false);
+      setEditingCompanyId(null);
+      setForm({
+        name: '',
+        industry: '',
+        tier: 'dream',
+        website: '',
+        hqLocation: '',
+        hrContactName: '',
+        hrContactEmail: '',
+        hrContactPhone: '',
+        avgCtcLpa: 14,
+        mouSigned: false,
+        notes: '',
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save company');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const toggleMou = async (c: Company) => {
-    const nextMou = !c.mouSigned;
-    const updated = await companiesService.updateStatus(c.id, nextMou ? 'active' : 'onboarding', nextMou);
-    setCompanies((prev) => prev.map((item) => (item.id === c.id ? updated : item)));
+    setError(null);
+    try {
+      const nextMou = !c.mouSigned;
+      const updated = await companiesService.updateStatus(c.id, nextMou ? 'active' : 'onboarding', nextMou);
+      setCompanies((prev) => prev.map((item) => (item.id === c.id ? updated : item)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update MOU status');
+    }
   };
 
-  const handleDelete = async (id: string) => {
-    await companiesService.remove(id);
-    setCompanies((prev) => prev.filter((item) => item.id !== id));
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget || deleting) return;
+    setError(null);
+    setDeleting(true);
+    try {
+      await companiesService.remove(deleteTarget.id);
+      setCompanies((prev) => prev.filter((item) => item.id !== deleteTarget.id));
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete company');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const tierBadge = (t: CompanyTier) => {
@@ -90,13 +161,25 @@ export function CompanyManagementPage() {
         description="Manage corporate recruiters, HR points of contact, MOU status, and historical hiring performance."
         actions={
           can('companies:write') && (
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <Button
+              size="sm"
+              onClick={() => {
+                setEditingCompanyId(null);
+                setCreateOpen(true);
+              }}
+            >
               <Plus className="h-4 w-4" />
               Add Partner Company
             </Button>
           )
         }
       />
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
+        </div>
+      )}
 
       <Card className="p-4">
         <div className="flex flex-col gap-3 sm:flex-row">
@@ -124,7 +207,9 @@ export function CompanyManagementPage() {
         </div>
       </Card>
 
-      {companies.length === 0 ? (
+      {loading ? (
+        <div className="p-8 text-center text-sm text-slate-500">Loading corporate partners...</div>
+      ) : companies.length === 0 ? (
         <EmptyState
           icon={<Building2 className="h-5 w-5" />}
           title="No partner companies added yet"
@@ -164,7 +249,8 @@ export function CompanyManagementPage() {
                 <div className="flex items-center gap-2">
                   <Mail className="h-3.5 w-3.5 text-slate-400" />
                   <span className="truncate">
-                    {company.hrContactName} ({company.hrContactEmail})
+                    {company.hrContactName || 'HR Contact'}
+                    {company.hrContactEmail ? ` (${company.hrContactEmail})` : ''}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -188,11 +274,11 @@ export function CompanyManagementPage() {
                 </span>
               </div>
 
-              <div className="mt-3 flex items-center justify-between">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <Badge variant={company.mouSigned ? 'success' : 'warning'}>
-                  {company.mouSigned ? 'MOU Signed' : 'Onboarding / MOU Pending'}
+                  {company.mouSigned ? 'MOU Signed' : 'MOU Pending'}
                 </Badge>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-nowrap items-center gap-1">
                   {can('drives:write') && (
                     <Link to={`/drives?companyId=${company.id}`}>
                       <Button variant="outline" size="sm">
@@ -207,23 +293,35 @@ export function CompanyManagementPage() {
                       </Button>
                       <button
                         type="button"
-                        onClick={() => void handleDelete(company.id)}
+                        onClick={() => openEditCompany(company)}
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-uai-navy cursor-pointer"
+                        title="Edit company"
+                        aria-label={`Edit ${company.name}`}
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(company)}
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                         title="Remove company"
+                        aria-label={`Remove ${company.name}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </>
                   )}
-                  <a
-                    href={company.website}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                    title="Visit website"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
+                  {company.website && (
+                    <a
+                      href={company.website.startsWith('http') ? company.website : `https://${company.website}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      title="Visit website"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
                 </div>
               </div>
             </div>
@@ -234,9 +332,12 @@ export function CompanyManagementPage() {
 
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="Add Corporate Recruiter"
-        subtitle="Creates a shared record in the `companies` table."
+        onClose={() => {
+          setCreateOpen(false);
+          setEditingCompanyId(null);
+        }}
+        title={editingCompanyId ? 'Edit Corporate Recruiter' : 'Add Corporate Recruiter'}
+        subtitle="Creates or updates a shared record in the `companies` table."
       >
         <form onSubmit={handleCreate} className="space-y-3.5 text-sm">
           <div className="grid grid-cols-2 gap-3">
@@ -312,7 +413,7 @@ export function CompanyManagementPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">HR Contact Name</label>
               <input
@@ -354,13 +455,23 @@ export function CompanyManagementPage() {
           </label>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Save Company</Button>
+            <Button type="submit" loading={saving}>Save Company</Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteConfirm}
+        loading={deleting}
+        title="Delete Company Partner"
+        message={`Remove ${deleteTarget?.name ?? ''} and all linked placement slots? This cannot be undone.`}
+        confirmLabel="Remove Company"
+      />
     </div>
   );
 }

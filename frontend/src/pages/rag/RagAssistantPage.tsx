@@ -26,6 +26,7 @@ export function RagAssistantPage() {
   ]);
   const [prompt, setPrompt] = useState('');
   const [thinking, setThinking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [indexOpen, setIndexOpen] = useState(false);
   const [newDoc, setNewDoc] = useState({
     title: '',
@@ -33,7 +34,10 @@ export function RagAssistantPage() {
   });
 
   useEffect(() => {
-    ragService.listDocuments().then(setDocs);
+    ragService
+      .listDocuments()
+      .then(setDocs)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load indexed documents'));
   }, []);
 
   const sendPrompt = async (text: string) => {
@@ -49,10 +53,13 @@ export function RagAssistantPage() {
     setMessages((prev) => [...prev, userMsg]);
     setPrompt('');
     setThinking(true);
+    setError(null);
 
     try {
       const reply = await ragService.queryAssistant(trimmed);
       setMessages((prev) => [...prev, reply]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to query RAG assistant');
     } finally {
       setThinking(false);
     }
@@ -65,20 +72,25 @@ export function RagAssistantPage() {
 
   const handleIndexDoc = async (e: FormEvent) => {
     e.preventDefault();
-    const created = await ragService.indexDocument({
-      ...newDoc,
-      uploadedBy: user?.fullName ?? 'Admin',
-    });
-    setDocs((prev) => [created, ...prev]);
-    setIndexOpen(false);
-    setNewDoc({ title: '', sourceType: 'company_jd' });
+    setError(null);
+    try {
+      const created = await ragService.indexDocument({
+        ...newDoc,
+        uploadedBy: user?.fullName ?? 'Admin',
+      });
+      setDocs((prev) => [created, ...prev]);
+      setIndexOpen(false);
+      setNewDoc({ title: '', sourceType: 'company_jd' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to index document');
+    }
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="RAG Assistant & Knowledge Base"
-        description="Query placement policies and company JDs with grounded citations, and manage documents synced to Supabase Storage."
+        title="RAG Assistant & Knowledge Base (Future Scope)"
+        description="Scheduled for the next phase: vector indexing and conversational Q&A over placement policies and company JDs."
         actions={
           can('rag:index') && (
             <Button size="sm" onClick={() => setIndexOpen(true)}>
@@ -88,6 +100,16 @@ export function RagAssistantPage() {
           )
         }
       />
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+          {error}
+        </div>
+      )}
+
+      <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-uai-navy">
+        <strong>Future Scope:</strong> The AI RAG Chatbot and pgvector embedding pipeline will be activated in the next milestone. Core placement slots, eligibility engine, student profiles, and SMTP email automation are live now.
+      </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Chat Column */}

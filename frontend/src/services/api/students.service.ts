@@ -1,12 +1,27 @@
-import type { BatchCohort, PlacementStatus, StudentRecord, VerificationStatus } from '@/types';
+import type {
+  BatchCohort,
+  PlacementStatus,
+  StudentNotification,
+  StudentRecord,
+  VerificationStatus,
+} from '@/types';
 import { generateId, mockStore, simulateLatency } from '@/mocks/store';
-import { API_CONFIG, apiRequest } from './apiClient';
+import { API_CONFIG, apiRequest, getStoredSession, tryRefreshSession } from './apiClient';
 
 export interface StudentFilterParams {
   search?: string;
   batch?: BatchCohort | 'ALL';
+  department?: string;
   verificationStatus?: VerificationStatus | 'ALL';
   placementStatus?: PlacementStatus | 'ALL';
+}
+
+export interface BulkImportSummary {
+  targetBatch: string;
+  createdCount: number;
+  updatedCount: number;
+  failedCount: number;
+  errors: Array<{ row: number; rollNumber?: string; message: string }>;
 }
 
 export const studentsService = {
@@ -15,6 +30,7 @@ export const studentsService = {
       const params = new URLSearchParams();
       if (filters.search) params.set('search', filters.search);
       if (filters.batch && filters.batch !== 'ALL') params.set('batch', filters.batch);
+      if (filters.department && filters.department !== 'ALL') params.set('department', filters.department);
       if (filters.verificationStatus && filters.verificationStatus !== 'ALL') {
         params.set('verificationStatus', filters.verificationStatus);
       }
@@ -111,5 +127,127 @@ export const studentsService = {
     if (!student) throw new Error('Student record not found');
     Object.assign(student, patch, { updatedAt: new Date().toISOString() });
     return simulateLatency(student);
+  },
+
+  async remove(id: string): Promise<void> {
+    if (!API_CONFIG.useMockApi) {
+      await apiRequest(`/students/${id}`, { method: 'DELETE' });
+      return;
+    }
+    mockStore.students = mockStore.students.filter((s) => s.id !== id);
+  },
+
+  async resetPassword(id: string, password: string): Promise<void> {
+    if (!API_CONFIG.useMockApi) {
+      await apiRequest(`/students/${id}/password`, {
+        method: 'POST',
+        body: JSON.stringify({ password }),
+      });
+      return;
+    }
+  },
+
+  async downloadTemplate(): Promise<void> {
+    let session = getStoredSession();
+    let res = await fetch(`${API_CONFIG.baseUrl}/students/template`, {
+      headers: session?.accessToken ? { Authorization: `Bearer ${session.accessToken}` } : {},
+    });
+    if (res.status === 401) {
+      session = await tryRefreshSession();
+      if (session?.accessToken) {
+        res = await fetch(`${API_CONFIG.baseUrl}/students/template`, {
+          headers: { Authorization: `Bearer ${session.accessToken}` },
+        });
+      }
+    }
+    if (!res.ok) {
+      throw new Error(`Failed to download Excel starter template (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'connectx-student-directory-template.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async uploadSpreadsheet(
+    file: File,
+    targetBatch: string,
+    overrideBatch = true,
+    defaultDepartment?: string
+  ): Promise<BulkImportSummary> {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('targetBatch', targetBatch);
+    formData.append('overrideBatch', String(overrideBatch));
+    if (defaultDepartment) formData.append('defaultDepartment', defaultDepartment);
+    return apiRequest<BulkImportSummary>('/students/upload', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
+  async bulkImport(
+    students: Array<Record<string, unknown>>,
+    targetBatch: string,
+    overrideBatch = false,
+    defaultDepartment?: string
+  ): Promise<BulkImportSummary> {
+    return apiRequest<BulkImportSummary>('/students/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ students, targetBatch, overrideBatch, defaultDepartment }),
+    });
+  },
+
+  async getMe(): Promise<StudentRecord> {
+    if (!API_CONFIG.useMockApi) return apiRequest<StudentRecord>('/students/me');
+    if (!mockStore.students[0]) throw new Error('No student profile in mock store');
+    return simulateLatency(mockStore.students[0]);
+  },
+
+  async updateMe(patch: Partial<StudentRecord>): Promise<StudentRecord> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<StudentRecord>('/students/me', {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+    }
+    const stu = mockStore.students[0];
+    if (!stu) throw new Error('No student profile in mock store');
+    Object.assign(stu, patch);
+    return simulateLatency(stu);
+  },
+
+  async uploadResume(file: File): Promise<StudentRecord> {
+    if (!API_CONFIG.useMockApi) {
+      const formData = new FormData();
+      formData.append('resume', file);
+      return apiRequest<StudentRecord>('/students/me/resume', {
+        method: 'POST',
+        body: formData,
+      });
+    }
+    const stu = mockStore.students[0];
+    if (!stu) throw new Error('No student profile in mock store');
+    stu.resumeUrl = file.name;
+    return simulateLatency(stu);
+  },
+
+  async listMyNotifications(): Promise<StudentNotification[]> {
+    if (!API_CONFIG.useMockApi) return apiRequest<StudentNotification[]>('/students/me/notifications');
+    return simulateLatency([]);
+  },
+
+  async markNotificationRead(id: string): Promise<{ id: string; isRead: boolean }> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<{ id: string; isRead: boolean }>(`/students/me/notifications/${id}/read`, {
+        method: 'PATCH',
+      });
+    }
+    return simulateLatency({ id, isRead: true });
   },
 };

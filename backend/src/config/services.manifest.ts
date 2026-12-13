@@ -73,9 +73,12 @@ export const CONNECTX_BACKEND_SERVICES: BackendServiceSpec[] = [
     serviceKey: 'notifications',
     displayName: 'Notification Service',
     basePath: '/api/v1/emails',
-    backingIntegrations: ['Resend Email Service', 'PostgreSQL email_campaigns'],
-    adminAccess: 'Manage templates, launch/schedule campaigns, inspect delivery logs',
-    studentAccess: 'Receives automated drive, shortlist, and interview emails',
+    backingIntegrations: [
+      'Microsoft 365 SMTP / Resend Transport',
+      'PostgreSQL email_templates, email_automation_rules, email_campaigns, email_logs',
+    ],
+    adminAccess: 'Manage templates, rules, approval queue, campaigns, and delivery logs',
+    studentAccess: 'Receives automated drive, shortlist, round, and offer emails',
   },
   {
     serviceKey: 'rag',

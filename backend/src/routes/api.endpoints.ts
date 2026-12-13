@@ -1,61 +1,91 @@
 /**
  * Shared REST API Endpoints Catalog (`/api/v1`)
- * Used 1-to-1 by `frontend/src/services/api/` and the Student Portal frontend.
+ * Synchronized 1-to-1 with implemented Express routes and frontend services.
  */
 
 export const API_ENDPOINTS = {
   auth: {
     login: 'POST /api/v1/auth/login',
     register: 'POST /api/v1/auth/register',
+    refresh: 'POST /api/v1/auth/refresh',
     me: 'GET /api/v1/auth/me',
     logout: 'POST /api/v1/auth/logout',
   },
   students: {
+    me: 'GET /api/v1/students/me',
+    updateMe: 'PATCH /api/v1/students/me',
+    uploadResume: 'POST /api/v1/students/me/resume',
+    myNotifications: 'GET /api/v1/students/me/notifications',
+    markNotificationRead: 'PATCH /api/v1/students/me/notifications/:id/read',
     list: 'GET /api/v1/students',
     detail: 'GET /api/v1/students/:id',
+    create: 'POST /api/v1/students',
     verify: 'PATCH /api/v1/students/:id/verify',
     update: 'PATCH /api/v1/students/:id',
+    delete: 'DELETE /api/v1/students/:id',
   },
   companies: {
     list: 'GET /api/v1/companies',
     create: 'POST /api/v1/companies',
     update: 'PATCH /api/v1/companies/:id',
+    delete: 'DELETE /api/v1/companies/:id',
   },
   drives: {
     list: 'GET /api/v1/drives',
+    detail: 'GET /api/v1/drives/:id',
     create: 'POST /api/v1/drives',
     update: 'PATCH /api/v1/drives/:id',
+    delete: 'DELETE /api/v1/drives/:id',
     updateStages: 'PUT /api/v1/drives/:id/stages',
     checkEligibility: 'POST /api/v1/drives/:id/check-eligibility',
+    eligibleStudents: 'GET /api/v1/drives/:id/eligible-students',
+    enrollStudents: 'POST /api/v1/drives/:id/enroll-students',
+    workspace: 'GET /api/v1/drives/:id/workspace',
   },
   applications: {
     list: 'GET /api/v1/applications',
+    mine: 'GET /api/v1/applications/me',
+    create: 'POST /api/v1/applications',
+    uploadSlotResume: 'POST /api/v1/applications/:id/resume',
     bulkStatus: 'PATCH /api/v1/applications/bulk-status',
+    withdraw: 'PATCH /api/v1/applications/:id/withdraw',
+    delete: 'DELETE /api/v1/applications/:id',
   },
   recruitment: {
     pipeline: 'GET /api/v1/recruitment/pipeline',
+    myPipeline: 'GET /api/v1/recruitment/my-pipeline',
     addCandidate: 'POST /api/v1/recruitment/pipeline',
     advanceStage: 'PATCH /api/v1/recruitment/pipeline/:id/stage',
+    respondOffer: 'POST /api/v1/recruitment/pipeline/:id/respond-offer',
     stageHistory: 'GET /api/v1/recruitment/pipeline/:id/history',
+    delete: 'DELETE /api/v1/recruitment/pipeline/:id',
   },
   hackathons: {
     list: 'GET /api/v1/hackathons',
+    myRegistrations: 'GET /api/v1/hackathons/my-registrations',
     create: 'POST /api/v1/hackathons',
+    register: 'POST /api/v1/hackathons/:id/register',
     update: 'PATCH /api/v1/hackathons/:id',
+    delete: 'DELETE /api/v1/hackathons/:id',
   },
   guidelines: {
     list: 'GET /api/v1/guidelines',
     create: 'POST /api/v1/guidelines',
+    update: 'PATCH /api/v1/guidelines/:id',
     togglePublish: 'PATCH /api/v1/guidelines/:id/toggle-publish',
+    delete: 'DELETE /api/v1/guidelines/:id',
   },
   rag: {
     listDocuments: 'GET /api/v1/rag/documents',
     indexDocument: 'POST /api/v1/rag/documents',
+    deleteDocument: 'DELETE /api/v1/rag/documents/:id',
     query: 'POST /api/v1/rag/query',
   },
   emails: {
     templates: 'GET /api/v1/emails/templates',
     createTemplate: 'POST /api/v1/emails/templates',
+    updateTemplate: 'PATCH /api/v1/emails/templates/:id',
+    deleteTemplate: 'DELETE /api/v1/emails/templates/:id',
     rules: 'GET /api/v1/emails/rules',
     updateRule: 'PATCH /api/v1/emails/rules/:id',
     trigger: 'POST /api/v1/emails/trigger',
@@ -63,10 +93,13 @@ export const API_ENDPOINTS = {
     approveLog: 'PATCH /api/v1/emails/logs/:id/approve',
     campaigns: 'GET /api/v1/emails/campaigns',
     sendCampaign: 'POST /api/v1/emails/campaigns',
+    deleteCampaign: 'DELETE /api/v1/emails/campaigns/:id',
   },
   calendar: {
     events: 'GET /api/v1/calendar/events',
     createEvent: 'POST /api/v1/calendar/events',
+    updateEvent: 'PATCH /api/v1/calendar/events/:id',
+    deleteEvent: 'DELETE /api/v1/calendar/events/:id',
   },
   analytics: {
     overview: 'GET /api/v1/analytics/overview',

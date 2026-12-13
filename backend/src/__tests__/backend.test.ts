@@ -1,0 +1,885 @@
+import request from 'supertest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createApp } from '../app.js';
+import { supabaseAdmin, supabaseAuthClient } from '../config/supabase.js';
+import * as emailTransport from '../services/emailTransport.js';
+import { evaluateStudentEligibility } from '../services/eligibilityService.js';
+import {
+  dispatchDailyDigestEmails,
+  mapStageStatusToTrigger,
+  renderEmailTemplate,
+} from '../services/notificationService.js';
+import { purgeExpiredHackathons } from '../modules/operations.routes.js';
+import { normalizeBatchCohort } from '../services/systemSettingsService.js';
+import {
+  generateStudentTemplateWorkbook,
+  parseSpreadsheetToStudentRows,
+} from '../utils/excelUpload.js';
+import { assertPdfBuffer } from '../utils/pdfUpload.js';
+import { hasPermission } from '../utils/permissions.js';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function mockAuthUser(role: 'super_admin' | 'faculty_viewer' | 'coordinator' | 'student', userId = '11111111-1111-1111-1111-111111111111') {
+  vi.spyOn(supabaseAuthClient.auth, 'getUser').mockResolvedValue({
+    data: { user: { id: userId, email: `${role}@universalai.in` } as any },
+    error: null,
+  });
+
+  vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+    if (table === 'user_profiles') {
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: {
+                id: userId,
+                email: `${role}@universalai.in`,
+                full_name: `Test ${role}`,
+                role,
+                avatar_initials: 'TR',
+                is_active: true,
+                token_version: 1,
+                permission_overrides: {},
+              },
+              error: null,
+            }),
+          }),
+        }),
+      } as any;
+    }
+    return {
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: null, error: null }),
+        }),
+        in: () => ({
+          order: async () => ({ data: [], error: null }),
+        }),
+        order: async () => ({ data: [], error: null }),
+      }),
+      insert: async () => ({ data: null, error: null }),
+    } as any;
+  });
+}
+
+describe('Health, CORS & Error Envelopes', () => {
+  it('returns 200 on /health and 404 envelope on unknown routes', async () => {
+    const app = createApp();
+    const healthRes = await request(app).get('/health');
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.body.success).toBe(true);
+    expect(healthRes.body.data.status).toBe('ok');
+
+    const missingRes = await request(app).get('/api/v1/does-not-exist');
+    expect(missingRes.status).toBe(404);
+    expect(missingRes.body.success).toBe(false);
+    expect(missingRes.body.code).toBe('ROUTE_NOT_FOUND');
+  });
+
+  it('rejects unauthenticated requests with 401 MISSING_TOKEN across gateways', async () => {
+    const app = createApp();
+    for (const path of ['/api/v1/drives', '/api/v1/students/me', '/api/v1/companies', '/api/v1/emails/rules']) {
+      const res = await request(app).get(path);
+      expect(res.status).toBe(401);
+      expect(res.body.code).toBe('MISSING_TOKEN');
+    }
+  });
+});
+
+describe('RBAC Gateway & UUID Validation', () => {
+  it('blocks student role from admin endpoints with 403 STUDENT_ROLE_NOT_ALLOWED', async () => {
+    mockAuthUser('student');
+    const app = createApp();
+
+    const companiesRes = await request(app)
+      .get('/api/v1/companies')
+      .set('Authorization', 'Bearer valid-student-jwt');
+    expect(companiesRes.status).toBe(403);
+    expect(companiesRes.body.code).toBe('STUDENT_ROLE_NOT_ALLOWED');
+
+    const eligRes = await request(app)
+      .get('/api/v1/drives/22222222-2222-2222-2222-222222222222/workspace')
+      .set('Authorization', 'Bearer valid-student-jwt');
+    expect(eligRes.status).toBe(403);
+    expect(eligRes.body.code).toBe('STUDENT_ROLE_NOT_ALLOWED');
+  });
+
+  it('blocks read-only faculty_viewer from write operations and rejects malformed UUIDs with 400 INVALID_UUID', async () => {
+    mockAuthUser('faculty_viewer');
+    const app = createApp();
+
+    const createDrive = await request(app)
+      .post('/api/v1/drives')
+      .set('Authorization', 'Bearer valid-faculty-jwt')
+      .send({});
+    expect(createDrive.status).toBe(403);
+    expect(createDrive.body.code).toBe('FORBIDDEN');
+
+    const badUuid = await request(app)
+      .get('/api/v1/drives/not-a-uuid/workspace')
+      .set('Authorization', 'Bearer valid-faculty-jwt');
+    expect(badUuid.status).toBe(400);
+    expect(badUuid.body.code).toBe('INVALID_UUID');
+  });
+
+  it('blocks coordinator from publishing drives without drives:publish permission', async () => {
+    mockAuthUser('coordinator');
+    const app = createApp();
+
+    const publishRes = await request(app)
+      .post('/api/v1/drives')
+      .set('Authorization', 'Bearer valid-coord-jwt')
+      .send({
+        companyId: '11111111-1111-1111-1111-111111111111',
+        title: 'SDE Slot',
+        roleName: 'SDE',
+        driveType: 'full_time',
+        ctcDisplay: '12 LPA',
+        ctcNumericLpa: 12,
+        location: 'Mumbai',
+        workMode: 'hybrid',
+        status: 'open',
+        applicationDeadline: '2027-01-10',
+        driveDate: '2027-01-15',
+        eligibility: { minCgpa: 7, maxBacklogs: 0, allowedBatches: ['2023-2027'], allowAlreadyPlaced: false },
+        recruitmentStages: [{ stageName: 'Round 1', stageOrder: 1, stageType: 'online_assessment', isActive: true }],
+      });
+    expect(publishRes.status).toBe(403);
+    expect(publishRes.body.code).toBe('FORBIDDEN');
+  });
+});
+
+describe('PDF Validation & Shared Eligibility Engine', () => {
+  it('rejects spoofed non-PDF buffers and accepts valid %PDF- headers', () => {
+    expect(() =>
+      assertPdfBuffer({ buffer: Buffer.from('not a pdf document'), originalname: 'fake.pdf' } as any)
+    ).toThrow();
+    expect(() =>
+      assertPdfBuffer({ buffer: Buffer.from('%PDF-1.4\n...'), originalname: 'real.pdf' } as any)
+    ).not.toThrow();
+  });
+
+  const driveRules = {
+    min_cgpa: 7.5,
+    max_backlogs: 0,
+    min_tenth_percent: 75,
+    min_twelfth_percent: 75,
+    allowed_batches: ['2023-2027'],
+    allow_already_placed: false,
+  };
+
+  it('evaluates eligible and ineligible students accurately across all criteria', () => {
+    const pass = evaluateStudentEligibility(
+      {
+        batch: '2023-2027',
+        cgpa: 8.2,
+        active_backlogs: 0,
+        tenth_percent: 88,
+        twelfth_percent: 84,
+        placement_status: 'unplaced',
+      },
+      driveRules
+    );
+    expect(pass.eligible).toBe(true);
+    expect(pass.reasons).toHaveLength(0);
+
+    const fail = evaluateStudentEligibility(
+      {
+        batch: '2024-2028',
+        cgpa: 7.1,
+        active_backlogs: 1,
+        tenth_percent: 70,
+        twelfth_percent: 72,
+        placement_status: 'placed_dream',
+      },
+      driveRules
+    );
+    expect(fail.eligible).toBe(false);
+    expect(fail.reasons.length).toBe(6);
+  });
+});
+
+describe('RBAC Matrix & Email Template Helpers', () => {
+  it('enforces admin permission matrix and renders templates safely', () => {
+    expect(hasPermission('super_admin', 'settings:write')).toBe(true);
+    expect(hasPermission('placement_officer', 'settings:write')).toBe(false);
+    expect(hasPermission('faculty_viewer', 'drives:write')).toBe(false);
+    expect(hasPermission('student', 'drives:read')).toBe(false);
+
+    expect(
+      renderEmailTemplate('Hi {{student_name}}, cleared {{round_name}} for {{company_name}}', {
+        student_name: 'Riya',
+        round_name: 'Technical Round 1',
+        company_name: 'Acme',
+      })
+    ).toBe('Hi Riya, cleared Technical Round 1 for Acme');
+
+    expect(mapStageStatusToTrigger('offer_released')).toBe('offer_released');
+    expect(mapStageStatusToTrigger('passed')).toBe('round_passed');
+  });
+
+  it('supports permission overrides and blocks disabled accounts in requireAuth', async () => {
+    expect(hasPermission('faculty_viewer', 'students:write', { grant: ['students:write'] })).toBe(true);
+    expect(hasPermission('super_admin', 'settings:write', { revoke: ['settings:write'] })).toBe(false);
+
+    vi.spyOn(supabaseAuthClient.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'disabled-user', email: 'disabled@universalai.in' } as any },
+      error: null,
+    });
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation(() => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({
+            data: {
+              id: 'disabled-user',
+              email: 'disabled@universalai.in',
+              full_name: 'Disabled Officer',
+              role: 'placement_officer',
+              is_active: false,
+            },
+            error: null,
+          }),
+        }),
+      }),
+    }) as any);
+
+    const app = createApp();
+    const res = await request(app)
+      .get('/api/v1/drives')
+      .set('Authorization', 'Bearer some-jwt');
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ACCOUNT_DISABLED');
+  });
+});
+
+describe('Dynamic Cohorts, System Config & Excel Template/Import', () => {
+  it('normalizes configured cohorts while preserving legacy labels cleanly', () => {
+    const valid = ['Batch 1', '1st Year', '2nd Year', 'MCA 2026'];
+    expect(normalizeBatchCohort('batch 1', valid)).toBe('Batch 1');
+    expect(normalizeBatchCohort('1st', valid)).toBe('1st Year');
+    expect(normalizeBatchCohort('Legacy-2021', valid)).toBe('Legacy-2021');
+    expect(normalizeBatchCohort('', valid, 'MCA 2026')).toBe('MCA 2026');
+  });
+
+  it('generates and parses formatted Excel (.xlsx) template including custom profile fields', () => {
+    const customFields = [
+      {
+        key: 'githubUrl',
+        label: 'GitHub Profile',
+        section: 'Coding',
+        fieldType: 'url' as const,
+        required: false,
+        enabled: true,
+        isCore: true,
+      },
+      {
+        key: 'hackerrankUrl',
+        label: 'HackerRank Link',
+        section: 'Coding',
+        fieldType: 'url' as const,
+        placeholder: 'https://hackerrank.com/profile/demo',
+        required: false,
+        enabled: true,
+      },
+    ];
+    const buffer = generateStudentTemplateWorkbook({
+      batches: ['Batch 1', 'Batch 2'],
+      departments: ['Computer Science & AI', 'Data Science'],
+      customFields,
+    });
+    expect(buffer.subarray(0, 2).toString('utf8')).toBe('PK');
+
+    const rows = parseSpreadsheetToStudentRows(buffer, customFields);
+    expect(rows.length).toBe(2);
+    expect(rows[0].rollNumber).toBe('UAI2027CS101');
+    expect(rows[0].batch).toBe('Batch 1');
+    expect(rows[0].customFields?.hackerrankUrl).toBe('https://hackerrank.com/profile/demo');
+  });
+
+  it('serves /public-config without auth and enforces super_admin on PUT /settings/batches', async () => {
+    const app = createApp();
+    const pubRes = await request(app).get('/api/v1/public-config');
+    expect(pubRes.status).toBe(200);
+    expect(Array.isArray(pubRes.body.data.batches)).toBe(true);
+    expect(Array.isArray(pubRes.body.data.studentProfileFields)).toBe(true);
+
+    mockAuthUser('coordinator');
+    const coordUpdate = await request(app)
+      .put('/api/v1/settings/batches')
+      .set('Authorization', 'Bearer coord-jwt')
+      .send({ batches: ['Batch A'] });
+    expect(coordUpdate.status).toBe(403);
+
+    mockAuthUser('super_admin');
+    const emptyUpdate = await request(app)
+      .put('/api/v1/settings/batches')
+      .set('Authorization', 'Bearer admin-jwt')
+      .send({ batches: [] });
+    expect(emptyUpdate.status).toBe(400);
+
+    const tplRes = await request(app)
+      .get('/api/v1/students/template')
+      .set('Authorization', 'Bearer admin-jwt');
+    expect(tplRes.status).toBe(200);
+    expect(tplRes.headers['content-type']).toContain('spreadsheetml');
+  }, 15000);
+
+  it('bundles multiple pending digest emails into a single daily email per recipient', async () => {
+    const sendSpy = vi.spyOn(emailTransport, 'sendEmail').mockResolvedValue({
+      success: true,
+      provider: 'smtp',
+      messageId: 'digest-mock-1',
+    });
+    const updatedBatches: any[] = [];
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'email_logs') {
+        return {
+          select: () => ({
+            or: () => ({
+              order: async () => ({
+                data: [
+                  {
+                    id: 'log-1',
+                    recipient_email: 'stu@universalai.in',
+                    recipient_name: 'Sujay',
+                    company_name: 'Acme',
+                    drive_title: 'Intern Slot',
+                    subject: 'New Opportunity: Acme',
+                    body_rendered: 'Acme internship opened.',
+                    status: 'digest_pending',
+                  },
+                  {
+                    id: 'log-2',
+                    recipient_email: 'stu@universalai.in',
+                    recipient_name: 'Sujay',
+                    company_name: 'Beta',
+                    drive_title: 'Round 1',
+                    subject: 'Round Cleared: Beta',
+                    body_rendered: 'Passed Round 1.',
+                    status: 'digest_pending',
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+          update: (payload: any) => ({
+            in: async (_col: string, ids: string[]) => {
+              updatedBatches.push({ payload, ids });
+              return { error: null };
+            },
+          }),
+        } as any;
+      }
+      return {
+        select: () => ({
+          eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+        }),
+      } as any;
+    });
+
+    const result = await dispatchDailyDigestEmails();
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(result.studentsEmailed).toBe(1);
+    expect(result.itemsBundled).toBe(2);
+    expect(result.failedCount).toBe(0);
+    expect(updatedBatches.length).toBe(1);
+    expect(updatedBatches[0].ids).toEqual(['log-1', 'log-2']);
+    expect(updatedBatches[0].payload.error_message).toBeNull();
+  });
+
+  it('purges expired hackathons only when auto_delete_on_close is enabled', async () => {
+    const deletedIds: string[][] = [];
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'hackathons') {
+        return {
+          select: async () => ({
+            data: [
+              { id: 'hack-expired', end_date: '2020-01-01', end_time: '10:00', auto_delete_on_close: true },
+              { id: 'hack-keep-flag', end_date: '2020-01-01', end_time: '10:00', auto_delete_on_close: false },
+              { id: 'hack-future', end_date: '2099-12-31', end_time: '23:59', auto_delete_on_close: true },
+            ],
+            error: null,
+          }),
+          delete: () => ({
+            in: async (_col: string, ids: string[]) => {
+              deletedIds.push(ids);
+              return { error: null };
+            },
+          }),
+        } as any;
+      }
+      return {} as any;
+    });
+
+    const purgedCount = await purgeExpiredHackathons();
+    expect(purgedCount).toBe(1);
+    expect(deletedIds).toEqual([['hack-expired']]);
+  });
+});
+
+describe('Security Hardening, Email Status & Eligibility Department Guards', () => {
+  it('blocks stale JWTs whose app_metadata.token_version lags profile.token_version', async () => {
+    const stalePayload = Buffer.from(JSON.stringify({ app_metadata: { token_version: 1 } })).toString('base64url');
+    const fakeJwt = `hdr.${stalePayload}.sig`;
+
+    vi.spyOn(supabaseAuthClient.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'revoked-user', email: 'revoked@universalai.in', app_metadata: { token_version: 2 } } as any },
+      error: null,
+    });
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation(() => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({
+            data: {
+              id: 'revoked-user',
+              email: 'revoked@universalai.in',
+              full_name: 'Revoked Officer',
+              role: 'placement_officer',
+              is_active: true,
+              token_version: 2,
+              permission_overrides: {},
+            },
+            error: null,
+          }),
+        }),
+      }),
+    }) as any);
+
+    const app = createApp();
+    const res = await request(app).get('/api/v1/drives').set('Authorization', `Bearer ${fakeJwt}`);
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe('SESSION_REVOKED');
+  });
+
+  it('rejects students with missing or mismatched department when drive specifies target_department', () => {
+    const driveWithDept = {
+      min_cgpa: 6.0,
+      max_backlogs: 2,
+      allowed_batches: [],
+      target_department: 'Computer Science & AI',
+      allow_already_placed: true,
+    };
+
+    const missingDept = evaluateStudentEligibility(
+      { batch: '2023-2027', cgpa: 8.5, active_backlogs: 0, placement_status: 'unplaced', department: '' },
+      driveWithDept
+    );
+    expect(missingDept.eligible).toBe(false);
+    expect(missingDept.reasons.some((r) => r.toLowerCase().includes('department'))).toBe(true);
+
+    const wrongDept = evaluateStudentEligibility(
+      { batch: '2023-2027', cgpa: 8.5, active_backlogs: 0, placement_status: 'unplaced', department: 'Business & FinTech' },
+      driveWithDept
+    );
+    expect(wrongDept.eligible).toBe(false);
+
+    const exactDept = evaluateStudentEligibility(
+      { batch: '2023-2027', cgpa: 8.5, active_backlogs: 0, placement_status: 'unplaced', department: 'Computer Science & AI' },
+      driveWithDept
+    );
+    expect(exactDept.eligible).toBe(true);
+  });
+
+  it('excludes internal designations and emailPreferences from /public-config and exposes safe email transport status', async () => {
+    const app = createApp();
+    const pubRes = await request(app).get('/api/v1/public-config');
+    expect(pubRes.status).toBe(200);
+    expect(pubRes.body.data.designations).toBeUndefined();
+    expect(pubRes.body.data.emailPreferences).toBeUndefined();
+    expect(typeof pubRes.body.data.registrationCodeRequired).toBe('boolean');
+
+    const status = emailTransport.getEmailTransportStatus();
+    expect(['smtp', 'resend', 'log']).toContain(status.provider);
+
+    const verify = await emailTransport.verifyEmailConnection();
+    expect(typeof verify.ok).toBe('boolean');
+  }, 15000);
+
+  it('rejects self-registration with missing or invalid secret code and blocks student batch/department edits', async () => {
+    const app = createApp();
+    const badReg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Unauthorized Student',
+      email: 'badcode@universalai.in',
+      password: 'Password123!',
+      rollNumber: 'UAI999',
+      batch: '1st Year',
+      department: 'Computer Science & AI',
+      secretCode: 'WRONG-CODE',
+    });
+    expect(badReg.status).toBe(403);
+    expect(badReg.body.code).toBe('INVALID_REGISTRATION_CODE');
+
+    vi.spyOn(supabaseAuthClient.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'stu-user-1', email: 'student@universalai.in' } as any },
+      error: null,
+    });
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'stu-user-1',
+                  email: 'student@universalai.in',
+                  full_name: 'Student One',
+                  role: 'student',
+                  is_active: true,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'students') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'stu-row-1',
+                  user_id: 'stu-user-1',
+                  batch: '2023-2027',
+                  department: 'Computer Science & AI',
+                  branch: 'Computer Science & AI',
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      return {} as any;
+    });
+
+    const lockBatchRes = await request(app)
+      .patch('/api/v1/students/me')
+      .set('Authorization', 'Bearer stu-jwt')
+      .send({ batch: '2024-2028' });
+    expect(lockBatchRes.status).toBe(403);
+    expect(lockBatchRes.body.code).toBe('BATCH_ADMIN_LOCKED');
+
+    const lockDeptRes = await request(app)
+      .patch('/api/v1/students/me')
+      .set('Authorization', 'Bearer stu-jwt')
+      .send({ branch: 'Business & FinTech' });
+    expect(lockDeptRes.status).toBe(403);
+    expect(lockDeptRes.body.code).toBe('DEPARTMENT_ADMIN_LOCKED');
+  });
+
+  it('rejects invalid permissionOverrides keys on staff creation and exposes /emails/status', async () => {
+    mockAuthUser('super_admin');
+    const app = createApp();
+
+    const badPermRes = await request(app)
+      .post('/api/v1/settings/users')
+      .set('Authorization', 'Bearer admin-jwt')
+      .send({
+        email: 'badperm@universalai.in',
+        fullName: 'Bad Perm',
+        role: 'coordinator',
+        password: 'Password123!',
+        permissionOverrides: { grant: ['not:a:permission'] },
+      });
+    expect(badPermRes.status).toBe(400);
+
+    const emailStatusRes = await request(app)
+      .get('/api/v1/emails/status')
+      .set('Authorization', 'Bearer admin-jwt');
+    expect(emailStatusRes.status).toBe(200);
+    expect(emailStatusRes.body.data.provider).toBeDefined();
+  });
+
+  it('validates hackathon externalLink/imageUrl and maps achievement imageUrl', async () => {
+    mockAuthUser('super_admin');
+    const app = createApp();
+
+    const badLinkRes = await request(app)
+      .post('/api/v1/hackathons')
+      .set('Authorization', 'Bearer admin-jwt')
+      .send({
+        title: 'AI Hack',
+        organizer: 'Placement Cell',
+        mode: 'hybrid',
+        startDate: '2026-12-20',
+        endDate: '2026-12-21',
+        registrationDeadline: '2026-12-19',
+        externalLink: 'javascript:alert(1)',
+      });
+    expect(badLinkRes.status).toBe(400);
+
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: '11111111-1111-1111-1111-111111111111',
+                  email: 'super_admin@universalai.in',
+                  full_name: 'Test super_admin',
+                  role: 'super_admin',
+                  avatar_initials: 'TS',
+                  is_active: true,
+                  token_version: 1,
+                  permission_overrides: {},
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'hackathons') {
+        return {
+          insert: (row: any) => ({
+            select: () => ({
+              single: async () => ({
+                data: { id: 'hack-1', ...row },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'achievements') {
+        return {
+          insert: (row: any) => ({
+            select: () => ({
+              single: async () => ({
+                data: { id: 'ach-1', ...row, created_at: new Date().toISOString() },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      return { insert: async () => ({ error: null }) } as any;
+    });
+
+    const okHack = await request(app)
+      .post('/api/v1/hackathons')
+      .set('Authorization', 'Bearer admin-jwt')
+      .send({
+        title: 'Agentic AI Challenge',
+        organizer: 'Placement Cell',
+        mode: 'hybrid',
+        startDate: '2026-12-20',
+        endDate: '2026-12-21',
+        registrationDeadline: '2026-12-19',
+        externalLink: 'https://forms.gle/exampleHackForm',
+        imageUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+        description: 'Build next-gen placement copilots.',
+      });
+    expect(okHack.status).toBe(201);
+    expect(okHack.body.data.externalLink).toBe('https://forms.gle/exampleHackForm');
+    expect(okHack.body.data.imageUrl).toContain('data:image/jpeg;base64,');
+
+    const okAch = await request(app)
+      .post('/api/v1/achievements')
+      .set('Authorization', 'Bearer admin-jwt')
+      .send({
+        title: 'National Finalist',
+        studentName: 'Test Student',
+        imageUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        description: 'Won national honors.',
+      });
+    expect(okAch.status).toBe(201);
+    expect(okAch.body.data.imageUrl).toContain('data:image/png;base64,');
+  });
+
+  it('resolves cohort key defaults, retries failed email logs, and blocks pending student applications', async () => {
+    const { matchActiveRegistrationKey } = await import('../services/systemSettingsService.js');
+    const matched = matchActiveRegistrationKey(
+      {
+        enabled: true,
+        secretCode: 'FALLBACK',
+        keys: [
+          {
+            id: 'k1',
+            code: 'UAI-2029-AI',
+            label: '2024-2029 AI Intake',
+            batch: '2024-2029',
+            department: 'Computer Science & AI',
+            degree: 'Integrated B.Tech-MBA',
+            university: 'Universal AI University',
+            section: 'A',
+            active: true,
+          },
+        ],
+      },
+      '  uai-2029-ai  '
+    );
+    expect(matched?.batch).toBe('2024-2029');
+    expect(matched?.degree).toBe('Integrated B.Tech-MBA');
+
+    mockAuthUser('super_admin');
+    const sendSpy = vi.spyOn(emailTransport, 'sendEmail').mockResolvedValue({
+      success: true,
+      provider: 'smtp',
+      messageId: 'retry-ok-1',
+    });
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: '11111111-1111-1111-1111-111111111111',
+                  email: 'super_admin@universalai.in',
+                  full_name: 'Test super_admin',
+                  role: 'super_admin',
+                  avatar_initials: 'TS',
+                  is_active: true,
+                  token_version: 1,
+                  permission_overrides: {},
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'email_logs') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: '11111111-1111-1111-1111-111111111222',
+                  recipient_email: 'stu@universalai.in',
+                  recipient_name: 'Sujay',
+                  company_name: 'Acme',
+                  drive_title: 'Intern Slot',
+                  trigger_event: 'selected',
+                  subject: 'Selected!',
+                  body_rendered: 'Congrats!',
+                  status: 'failed',
+                  created_at: new Date().toISOString(),
+                },
+                error: null,
+              }),
+            }),
+          }),
+          update: (patch: any) => ({
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: {
+                    id: '11111111-1111-1111-1111-111111111222',
+                    recipient_email: 'stu@universalai.in',
+                    recipient_name: 'Sujay',
+                    company_name: 'Acme',
+                    drive_title: 'Intern Slot',
+                    trigger_event: 'selected',
+                    subject: 'Selected!',
+                    body_rendered: 'Congrats!',
+                    ...patch,
+                    created_at: new Date().toISOString(),
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        } as any;
+      }
+      return { insert: async () => ({ error: null }) } as any;
+    });
+
+    const app = createApp();
+    const retryRes = await request(app)
+      .patch('/api/v1/emails/logs/11111111-1111-1111-1111-111111111222/retry')
+      .set('Authorization', 'Bearer admin-jwt');
+    expect(retryRes.status).toBe(200);
+    expect(retryRes.body.data.status).toBe('sent');
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds X-Request-Id tracing, strips supabaseUrl from /health, and exposes /students/export CSV', async () => {
+    vi.spyOn(supabaseAuthClient.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'admin-1', email: 'admin@universalai.in' } as any },
+      error: null,
+    });
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'admin-1',
+                  email: 'admin@universalai.in',
+                  full_name: 'TPO Admin',
+                  role: 'super_admin',
+                  is_active: true,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'students') {
+        return {
+          select: () => ({
+            order: async () => ({
+              data: [
+                {
+                  id: 'stu-1',
+                  user_id: 'u-1',
+                  roll_number: 'UAI101',
+                  batch: '2023-2027',
+                  department: 'Computer Science & AI',
+                  branch: 'Computer Science & AI',
+                  cgpa: 8.9,
+                  active_backlogs: 0,
+                  tenth_percent: 90,
+                  twelfth_percent: 91,
+                  skills: ['Python'],
+                  verification_status: 'verified',
+                  placement_status: 'unplaced',
+                  user_profiles: {
+                    id: 'u-1',
+                    email: 'u1@universalai.in',
+                    full_name: '=CMD() Student',
+                  },
+                },
+              ],
+              error: null,
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'applications') {
+        return { select: async () => ({ data: [], error: null }) } as any;
+      }
+      if (table === 'audit_logs') {
+        return { insert: async () => ({ error: null }) } as any;
+      }
+      return { select: async () => ({ data: [], error: null }) } as any;
+    });
+
+    const app = createApp();
+    const healthRes = await request(app).get('/health');
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers['x-request-id']).toBeTruthy();
+    expect(healthRes.body.data.supabaseUrl).toBeUndefined();
+
+    const csvRes = await request(app)
+      .get('/api/v1/students/export')
+      .set('Authorization', 'Bearer admin-jwt');
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+    expect(csvRes.text.startsWith('\uFEFF')).toBe(true);
+    expect(csvRes.text).toContain("'=CMD() Student");
+  });
+});
