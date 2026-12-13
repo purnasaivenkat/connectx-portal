@@ -65,6 +65,14 @@ export interface LoginCredentials {
   password: string;
 }
 
+export interface RegisterCredentials {
+  fullName: string;
+  email: string;
+  password: string;
+  rollNumber?: string;
+  batch?: string;
+}
+
 export interface RoleDefinition {
   role: AdminRole;
   label: string;

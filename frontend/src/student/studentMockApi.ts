@@ -1,6 +1,13 @@
 import { mockStore } from '@/mocks/store';
-import { emailsService } from '@/services/api';
-import type { StudentRecord } from '@/types';
+import {
+  API_CONFIG,
+  applicationsService,
+  calendarService,
+  drivesService,
+  emailsService,
+  hackathonsService,
+} from '@/services/api';
+import type { PlacementDrive, StudentRecord } from '@/types';
 
 const profileKey = 'connectx-student-profile';
 const applicationsKey = 'connectx-student-applications';
@@ -212,6 +219,24 @@ export const resources = [
   },
 ];
 
+function mapDriveToOpportunity(d: PlacementDrive): StudentOpportunity {
+  return {
+    id: d.id,
+    company: d.companyName,
+    role: d.roleName,
+    type: d.driveType === 'internship' ? 'Internship' : 'Full-time',
+    location: d.location,
+    mode: d.workMode.charAt(0).toUpperCase() + d.workMode.slice(1),
+    package: d.ctcDisplay,
+    deadline: d.applicationDeadline,
+    duration: d.driveType === 'internship' ? '6 months' : 'Full-time',
+    cgpa: d.eligibility.minCgpa,
+    skills: [],
+    description: d.description,
+    domain: 'Campus Drive',
+  };
+}
+
 /**
  * Live bridge: merges any drives/hackathons/events published in the Admin Portal
  * with the Student Portal views.
@@ -219,23 +244,19 @@ export const resources = [
 export function getMergedOpportunities(): StudentOpportunity[] {
   const adminOpenDrives: StudentOpportunity[] = mockStore.drives
     .filter((d) => d.status === 'open' || d.status === 'ongoing')
-    .map((d) => ({
-      id: d.id,
-      company: d.companyName,
-      role: d.roleName,
-      type: d.driveType === 'internship' ? 'Internship' : 'Full-time',
-      location: d.location,
-      mode: d.workMode.charAt(0).toUpperCase() + d.workMode.slice(1),
-      package: d.ctcDisplay,
-      deadline: d.applicationDeadline,
-      duration: d.driveType === 'internship' ? '6 months' : 'Full-time',
-      cgpa: d.eligibility.minCgpa,
-      skills: [],
-      description: d.description,
-      domain: 'Campus Drive',
-    }));
+    .map(mapDriveToOpportunity);
 
   return [...adminOpenDrives, ...baseOpportunities];
+}
+
+export async function fetchStudentOpportunities(): Promise<StudentOpportunity[]> {
+  if (!API_CONFIG.useMockApi) {
+    const drives = await drivesService.list();
+    return drives
+      .filter((d) => d.status === 'open' || d.status === 'ongoing')
+      .map(mapDriveToOpportunity);
+  }
+  return getMergedOpportunities();
 }
 
 export function getMergedHackathons(): StudentHackathon[] {
@@ -254,6 +275,25 @@ export function getMergedHackathons(): StudentHackathon[] {
   return [...adminHacks, ...baseHackathons];
 }
 
+export async function fetchStudentHackathons(): Promise<StudentHackathon[]> {
+  if (!API_CONFIG.useMockApi) {
+    const hacks = await hackathonsService.list();
+    return hacks.map((h) => ({
+      id: h.id,
+      title: h.title,
+      org: h.organizer,
+      deadline: h.registrationDeadline,
+      date: h.startDate,
+      mode: h.mode.charAt(0).toUpperCase() + h.mode.slice(1),
+      status: h.status === 'completed' ? 'Completed' : 'Upcoming',
+      eligibility: h.ppoOpportunity ? 'Includes PPO fast-track' : 'Open to eligible students',
+      description: h.description,
+      tags: h.tracks,
+    }));
+  }
+  return getMergedHackathons();
+}
+
 export function getMergedEvents(): StudentEvent[] {
   const adminEvents: StudentEvent[] = mockStore.calendarEvents.map((e) => ({
     date: e.date,
@@ -263,6 +303,48 @@ export function getMergedEvents(): StudentEvent[] {
     color: e.eventType === 'hackathon' ? 'blue' : e.eventType === 'deadline' ? 'orange' : 'green',
   }));
   return [...adminEvents, ...baseEvents];
+}
+
+export async function fetchStudentEvents(): Promise<StudentEvent[]> {
+  if (!API_CONFIG.useMockApi) {
+    const evts = await calendarService.listEvents();
+    return evts.map((e) => ({
+      date: e.date,
+      title: e.title,
+      kind: e.eventType.replace('_', ' '),
+      time: e.startTime,
+      color: e.eventType === 'hackathon' ? 'blue' : e.eventType === 'deadline' ? 'orange' : 'green',
+    }));
+  }
+  return getMergedEvents();
+}
+
+export async function submitStudentApplication(
+  opportunity: StudentOpportunity
+): Promise<{ ok: boolean; message: string }> {
+  if (!API_CONFIG.useMockApi) {
+    const profile = getProfile();
+    const eligible = Number(profile.cgpa) >= opportunity.cgpa;
+    await applicationsService.create({
+      driveId: opportunity.id,
+      driveTitle: opportunity.role,
+      companyName: opportunity.company,
+      studentName: profile.name,
+      studentRollNumber: profile.id,
+      studentBatch: '2023-2027',
+      studentCgpa: Number(profile.cgpa),
+      currentRound: 'Application Submitted',
+      eligibilityPassed: eligible,
+      eligibilityFailReason: eligible ? undefined : `Minimum CGPA ${opportunity.cgpa} required`,
+    });
+    const apps = getApplications();
+    if (!apps.includes(opportunity.id)) {
+      apps.push(opportunity.id);
+      localStorage.setItem(applicationsKey, JSON.stringify(apps));
+    }
+    return { ok: true, message: 'Application submitted successfully.' };
+  }
+  return applyTo(opportunity.id);
 }
 
 export function getProfile() {

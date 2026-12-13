@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeftRight,
@@ -25,7 +25,9 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import {
-  applyTo,
+  fetchStudentEvents,
+  fetchStudentHackathons,
+  fetchStudentOpportunities,
   getApplications,
   getMergedEvents,
   getMergedHackathons,
@@ -34,6 +36,9 @@ import {
   notifications,
   resources,
   saveProfile,
+  submitStudentApplication,
+  type StudentEvent,
+  type StudentHackathon,
   type StudentOpportunity,
 } from './studentMockApi';
 import './student-portal.css';
@@ -277,9 +282,10 @@ function OpportunityCard({ opportunity: o }: { opportunity: StudentOpportunity }
           <StudentButton
             variant={applied ? 'muted' : ''}
             onClick={() => {
-              const res = applyTo(o.id);
-              setMessage(res.message);
-              if (res.ok) setApplied(true);
+              void submitStudentApplication(o).then((res) => {
+                setMessage(res.message);
+                if (res.ok) setApplied(true);
+              });
             }}
           >
             {applied ? 'Applied' : 'Apply now'}
@@ -294,10 +300,22 @@ function OpportunityCard({ opportunity: o }: { opportunity: StudentOpportunity }
 function Dashboard() {
   const p = getProfile();
   const navigate = useNavigate();
-  const opportunities = getMergedOpportunities();
-  const events = getMergedEvents();
-  const hackathons = getMergedHackathons();
+  const [opportunities, setOpportunities] = useState<StudentOpportunity[]>(() => getMergedOpportunities());
+  const [events, setEvents] = useState<StudentEvent[]>(() => getMergedEvents());
+  const [hackathons, setHackathons] = useState<StudentHackathon[]>(() => getMergedHackathons());
   const appsCount = getApplications().length;
+
+  useEffect(() => {
+    void Promise.all([
+      fetchStudentOpportunities(),
+      fetchStudentEvents(),
+      fetchStudentHackathons(),
+    ]).then(([ops, evs, hks]) => {
+      setOpportunities(ops);
+      setEvents(evs);
+      setHackathons(hks);
+    });
+  }, []);
 
   return (
     <>
@@ -433,7 +451,12 @@ function Dashboard() {
 function Opportunities() {
   const [query, setQuery] = useState('');
   const [type, setType] = useState('All');
-  const opportunities = getMergedOpportunities();
+  const [opportunities, setOpportunities] = useState<StudentOpportunity[]>(() => getMergedOpportunities());
+
+  useEffect(() => {
+    void fetchStudentOpportunities().then(setOpportunities);
+  }, []);
+
   const filtered = opportunities.filter(
     (o) =>
       (o.role + o.company + o.domain).toLowerCase().includes(query.toLowerCase()) &&
@@ -492,8 +515,12 @@ function Opportunities() {
 function Calendar() {
   const [view, setView] = useState('Month');
   const [read, setRead] = useState(notifications);
-  const events = getMergedEvents();
+  const [events, setEvents] = useState<StudentEvent[]>(() => getMergedEvents());
   const days = Array.from({ length: 35 }, (_, i) => i - 1);
+
+  useEffect(() => {
+    void fetchStudentEvents().then(setEvents);
+  }, []);
 
   return (
     <>
@@ -597,7 +624,12 @@ function Calendar() {
 
 function Hackathons() {
   const [query, setQuery] = useState('');
-  const hackathons = getMergedHackathons();
+  const [hackathons, setHackathons] = useState<StudentHackathon[]>(() => getMergedHackathons());
+
+  useEffect(() => {
+    void fetchStudentHackathons().then(setHackathons);
+  }, []);
+
   const list = hackathons.filter((h) =>
     (h.title + h.org + h.tags.join(' ')).toLowerCase().includes(query.toLowerCase())
   );
@@ -672,11 +704,15 @@ function Hackathons() {
 
 function Eligibility() {
   const p = getProfile();
-  const opportunities = getMergedOpportunities();
+  const [opportunities, setOpportunities] = useState<StudentOpportunity[]>(() => getMergedOpportunities());
   const [cgpa, setCgpa] = useState(p.cgpa);
   const [batch, setBatch] = useState(p.year || '2023-2027');
   const [backlogs, setBacklogs] = useState(p.backlogs);
   const result = Number(cgpa) >= 8 && Number(backlogs) === 0;
+
+  useEffect(() => {
+    void fetchStudentOpportunities().then(setOpportunities);
+  }, []);
 
   return (
     <>

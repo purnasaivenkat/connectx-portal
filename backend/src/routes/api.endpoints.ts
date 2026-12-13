@@ -6,6 +6,7 @@
 export const API_ENDPOINTS = {
   auth: {
     login: 'POST /api/v1/auth/login',
+    register: 'POST /api/v1/auth/register',
     me: 'GET /api/v1/auth/me',
     logout: 'POST /api/v1/auth/logout',
   },

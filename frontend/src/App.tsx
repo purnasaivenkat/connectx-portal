@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { AdminLayout } from '@/components/layout/AdminLayout';
@@ -16,7 +17,9 @@ import { EmailAutomationPage } from '@/pages/emails/EmailAutomationPage';
 import { CalendarSchedulingPage } from '@/pages/calendar/CalendarSchedulingPage';
 import { AnalyticsReportsPage } from '@/pages/analytics/AnalyticsReportsPage';
 import { SettingsPage } from '@/pages/settings/SettingsPage';
-import { StudentPortalApp } from '@/student/StudentPortalApp';
+const StudentPortalApp = lazy(() =>
+  import('@/student/StudentPortalApp').then((m) => ({ default: m.StudentPortalApp }))
+);
 
 function PortalRoutes() {
   const { user, isLoading } = useAuth();
@@ -34,7 +37,17 @@ function PortalRoutes() {
   }
 
   if (user.role === 'student') {
-    return <StudentPortalApp />;
+    return (
+      <Suspense
+        fallback={
+          <div className="flex min-h-screen items-center justify-center bg-white text-sm text-uai-navy">
+            Loading Student Portal...
+          </div>
+        }
+      >
+        <StudentPortalApp />
+      </Suspense>
+    );
   }
 
   return (

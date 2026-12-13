@@ -40,7 +40,7 @@ export class ApiClientError extends Error {
 
 /**
  * Unified HTTP request helper for the Node.js + Express backend.
- * Automatically attaches Bearer token from the shared auth session.
+ * Automatically attaches Bearer token from the shared auth session and safely handles 204/non-JSON responses.
  */
 export async function apiRequest<T>(
   path: string,
@@ -48,7 +48,9 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const session = getStoredSession();
   const headers = new Headers(options.headers);
-  headers.set('Content-Type', 'application/json');
+  if (!headers.has('Content-Type') && options.body) {
+    headers.set('Content-Type', 'application/json');
+  }
 
   if (session?.accessToken) {
     headers.set('Authorization', `Bearer ${session.accessToken}`);
@@ -59,15 +61,31 @@ export async function apiRequest<T>(
     headers,
   });
 
-  const body = (await response.json()) as ApiResponse<T> & { code?: string; message?: string };
+  if (response.status === 204) {
+    return undefined as T;
+  }
 
-  if (!response.ok || !body.success) {
+  const rawText = await response.text();
+  let parsed: (ApiResponse<T> & { code?: string; message?: string }) | null = null;
+  if (rawText) {
+    try {
+      parsed = JSON.parse(rawText) as ApiResponse<T> & { code?: string; message?: string };
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok || (parsed && parsed.success === false)) {
     throw new ApiClientError(
-      body.message || `Request failed (${response.status})`,
+      parsed?.message || `Request failed (${response.status})`,
       response.status,
-      body.code || 'HTTP_ERROR'
+      parsed?.code || 'HTTP_ERROR'
     );
   }
 
-  return body.data;
+  if (!parsed) {
+    return undefined as T;
+  }
+
+  return parsed.data;
 }

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { AuthSession, AuthUser, LoginCredentials, Permission, UserRole } from '@/types';
+import type { AuthSession, AuthUser, LoginCredentials, Permission, RegisterCredentials, UserRole } from '@/types';
 import { hasPermission } from '@/rbac/permissions';
 import { authService } from '@/services/api';
 
@@ -8,6 +8,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   isLoading: boolean;
   login: (credentials: LoginCredentials) => Promise<void>;
+  register: (credentials: RegisterCredentials) => Promise<void>;
   logout: () => Promise<void>;
   switchDemoRole: (role: UserRole) => Promise<void>;
   can: (permission: Permission) => boolean;
@@ -39,6 +40,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(nextSession);
   }, []);
 
+  const register = useCallback(async (credentials: RegisterCredentials) => {
+    const nextSession = await authService.register(credentials);
+    setSession(nextSession);
+  }, []);
+
   const logout = useCallback(async () => {
     await authService.logout();
     setSession(null);
@@ -61,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user: session?.user ?? null,
         isLoading,
         login,
+        register,
         logout,
         switchDemoRole,
         can,

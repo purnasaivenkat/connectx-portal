@@ -18,5 +18,6 @@ All frontend code lives inside `frontend/` and is built with **React 19 + Vite +
 npm install
 npm run dev       # Start Vite dev server
 npm run typecheck # Run tsc --noEmit
+npm test          # Run Vitest verification suite
 npm run build     # Run tsc -b && vite build
 ```

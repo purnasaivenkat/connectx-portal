@@ -68,8 +68,39 @@ There is **no separate admin database or auth provider**. Both portal views auth
 
 ---
 
-## 3. Switching from Mock Data to Live Express API
+## 3. Standard Response Envelope & Backend Handoff Payloads
+
+Every Node.js + Express endpoint MUST return the shared `ApiResponse<T>` envelope (or `204 No Content` for `DELETE`):
+
+```json
+{
+  "success": true,
+  "data": {},
+  "message": "Optional status note",
+  "timestamp": "2026-12-13T09:00:00.000Z"
+}
+```
+
+Error responses MUST return an HTTP 4xx/5xx status with:
+
+```json
+{
+  "success": false,
+  "code": "VALIDATION_ERROR",
+  "message": "Human-readable error description"
+}
+```
+
+### Key Payloads for Backend Implementation
+- `POST /api/v1/auth/register` -> `{ fullName, email, password, rollNumber?, batch? }` -> creates a `student` user in Supabase Auth + `user_profiles` + `students` and returns `AuthSession`.
+- `POST /api/v1/drives` / `PUT /api/v1/drives/:id/stages` -> accepts `recruitmentStages: RecruitmentStage[]` (`stageId`, `driveId`, `stageName`, `stageOrder`, `stageType`, `isActive`).
+- `PATCH /api/v1/recruitment/pipeline/:id/stage` -> `{ targetStageId, targetStageName, stageStatus, score?, interviewerNotes?, offerCtcLpa? }` -> updates `recruitment_pipeline`, appends `candidate_stage_history`, and invokes `Notification Service` (`Resend`).
+- `POST /api/v1/emails/trigger` -> `{ triggerEvent, recipientEmail, recipientName, companyName, driveTitle, roundName?, variables }` -> evaluates `email_automation_rules` + `email_templates`, dispatches via Resend when `enabled && !requireApproval`, and writes to `email_logs`.
+
+---
+
+## 4. Switching from Mock Data to Live Express API
 
 1. All mock stores live in `frontend/src/mocks/`.
-2. All API calls go through `frontend/src/services/api/` modules matching `backend/src/routes/api.endpoints.ts`.
+2. All API calls (both Admin Portal and Student Portal views) go through `frontend/src/services/api/` modules matching `backend/src/routes/api.endpoints.ts`.
 3. Toggle `VITE_USE_MOCK_API=false` and set `VITE_API_BASE_URL=http://localhost:4000/api/v1` in `frontend/.env` to connect directly to the Node.js + Express backend without changing any UI component.
