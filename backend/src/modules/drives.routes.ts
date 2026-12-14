@@ -23,6 +23,7 @@ import {
 import { signResumeMap } from '../utils/pdfUpload.js';
 import { hasPermission } from '../utils/permissions.js';
 import { asyncHandler, sendCreated, sendSuccess } from '../utils/response.js';
+import { readMediaFallbackMap } from './operations.routes.js';
 
 export const drivesRouter = Router();
 
@@ -80,15 +81,16 @@ const DEFAULT_STAGES = [
 async function hydrateDrive(driveId: string) {
   const { data: drive, error } = await supabaseAdmin
     .from('placement_drives')
-    .select('*, companies(name), user_profiles(full_name)')
+    .select('*, companies(*), user_profiles(full_name)')
     .eq('id', driveId)
     .maybeSingle();
 
   if (error || !drive) return null;
 
-  const [{ data: stages }, { data: stats }] = await Promise.all([
+  const [{ data: stages }, { data: stats }, companyFallback] = await Promise.all([
     supabaseAdmin.from('recruitment_stages').select('*').eq('drive_id', driveId).order('stage_order'),
     supabaseAdmin.from('drive_summary_stats').select('*').eq('drive_id', driveId).maybeSingle(),
+    readMediaFallbackMap('media_fallback_companies'),
   ]);
 
   return mapPlacementDrive(
@@ -96,7 +98,8 @@ async function hydrateDrive(driveId: string) {
     drive.companies?.name ?? '',
     stages ?? [],
     stats,
-    drive.user_profiles?.full_name ?? 'Placement Cell'
+    drive.user_profiles?.full_name ?? 'Placement Cell',
+    drive.companies?.logo_url ?? companyFallback[drive.company_id]?.imageUrl ?? undefined
   );
 }
 
@@ -106,17 +109,18 @@ drivesRouter.get(
   asyncHandler(async (req, res) => {
     let query = supabaseAdmin
       .from('placement_drives')
-      .select('*, companies(name), user_profiles(full_name)')
+      .select('*, companies(*), user_profiles(full_name)')
       .order('created_at', { ascending: false });
 
     if (req.user!.role === 'student') {
       query = query.in('status', ['open', 'ongoing', 'closed']);
     }
 
-    const [{ data: drives, error }, { data: allStages }, { data: statsRows }] = await Promise.all([
+    const [{ data: drives, error }, { data: allStages }, { data: statsRows }, companyFallback] = await Promise.all([
       query,
       supabaseAdmin.from('recruitment_stages').select('*').order('stage_order'),
       supabaseAdmin.from('drive_summary_stats').select('*'),
+      readMediaFallbackMap('media_fallback_companies'),
     ]);
 
     if (error) throw badRequest(error.message);
@@ -139,7 +143,8 @@ drivesRouter.get(
         d.companies?.name ?? '',
         stagesByDrive.get(d.id) ?? [],
         statsByDrive.get(d.id),
-        d.user_profiles?.full_name ?? 'Placement Cell'
+        d.user_profiles?.full_name ?? 'Placement Cell',
+        d.companies?.logo_url ?? companyFallback[d.company_id]?.imageUrl ?? undefined
       )
     );
 
@@ -650,7 +655,7 @@ async function enrollMatchingEligibleStudents(
 ): Promise<string[]> {
   const { data: drive } = await supabaseAdmin
     .from('placement_drives')
-    .select('*, companies(name)')
+    .select('*, companies(*)')
     .eq('id', driveId)
     .maybeSingle();
 
@@ -843,12 +848,12 @@ drivesRouter.get(
         .order('cgpa', { ascending: false }),
       supabaseAdmin
         .from('applications')
-        .select('*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*))')
+        .select('*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*))')
         .eq('drive_id', drive.id)
         .order('applied_at', { ascending: false }),
       supabaseAdmin
         .from('calendar_events')
-        .select('*, placement_drives(id, companies(name))')
+        .select('*, placement_drives(id, company_id, companies(*))')
         .eq('drive_id', drive.id)
         .order('event_date', { ascending: true }),
     ]);
@@ -859,7 +864,7 @@ drivesRouter.get(
         ? await Promise.all([
             supabaseAdmin
               .from('recruitment_pipeline')
-              .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*)))')
+              .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*)))')
               .in('application_id', appIds)
               .order('updated_at', { ascending: false }),
             supabaseAdmin
@@ -916,14 +921,16 @@ drivesRouter.get(
     const mappedApplications = (applications ?? []).map((a) => {
       const rawPath = a.resume_version_url ?? a.students?.resume_storage_path;
       const signed = rawPath ? signedMap.get(rawPath) ?? rawPath : null;
-      return mapApplication(a, signed);
+      return mapApplication(a, signed, drive.companyLogoUrl);
     });
 
     return sendSuccess(res, {
       drive,
       eligibleStudents,
       applications: mappedApplications,
-      pipeline: (pipelineRows ?? []).map((p) => mapPipelineItem(p, historyByApp.get(p.application_id) ?? [])),
+      pipeline: (pipelineRows ?? []).map((p) =>
+        mapPipelineItem(p, historyByApp.get(p.application_id) ?? [], drive.companyLogoUrl)
+      ),
       events: (events ?? []).map((e) => mapCalendarEvent(e, drive.companyName)),
     });
   })

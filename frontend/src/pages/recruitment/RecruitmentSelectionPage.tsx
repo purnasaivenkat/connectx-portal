@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
@@ -384,14 +384,7 @@ export function RecruitmentSelectionPage() {
         <EmptyState
           icon={<GitMerge className="h-5 w-5" />}
           title="No placement drives configured yet"
-          description="Create a Placement Drive and define its company-specific recruitment rounds to launch the dynamic pipeline."
-          action={
-            <Link to="/drives">
-              <Button size="sm">
-                <Plus className="h-4 w-4" /> Create Placement Drive
-              </Button>
-            </Link>
-          }
+          description="Create a Placement Drive in Placement Drives (top-right button there) to launch its dynamic round pipeline here."
         />
       ) : selectedDrive ? (
         /* ================================================================
@@ -757,14 +750,7 @@ export function RecruitmentSelectionPage() {
                 <EmptyState
                   icon={<Users className="h-5 w-5" />}
                   title="No candidates in recruitment pipeline yet"
-                  description="Add a shortlisted candidate or select an individual Placement Drive above to manage rounds."
-                  action={
-                    can('recruitment:advance') && (
-                      <Button size="sm" onClick={handleOpenAddModal}>
-                        <Plus className="h-4 w-4" /> Add Candidate
-                      </Button>
-                    )
-                  }
+                  description="Use the top-right Add Candidate button or select an individual Placement Drive above to manage rounds."
                 />
               </div>
             ) : (

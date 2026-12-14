@@ -790,7 +790,7 @@ export const settingsService = {
 export const mediaService = {
   async uploadImage(
     file: File,
-    folder: 'hackathons' | 'achievements' | 'branding' | 'avatars' = 'hackathons'
+    folder: 'hackathons' | 'achievements' | 'branding' | 'avatars' | 'companies' = 'hackathons'
   ): Promise<{ storagePath: string; publicUrl: string }> {
     const formData = new FormData();
     formData.append('folder', folder);

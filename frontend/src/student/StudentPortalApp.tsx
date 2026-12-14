@@ -324,6 +324,20 @@ function Stat({
   );
 }
 
+function CompanyLogoBadge({ name, logoUrl }: { name: string; logoUrl?: string }) {
+  const [failed, setFailed] = useState(false);
+  const initial = (name || 'C').trim().slice(0, 1).toUpperCase() || 'C';
+  return (
+    <div className="company-logo">
+      {logoUrl && !failed ? (
+        <img src={logoUrl} alt={`${name} logo`} onError={() => setFailed(true)} />
+      ) : (
+        initial
+      )}
+    </div>
+  );
+}
+
 function OpportunityCard({ opportunity: o }: { opportunity: StudentOpportunity }) {
   const { profile, applications, reload } = useStudentWorkspace();
   const [message, setMessage] = useState('');
@@ -394,7 +408,7 @@ function OpportunityCard({ opportunity: o }: { opportunity: StudentOpportunity }
 
   return (
     <div className="op-card">
-      <div className="company-logo">{o.company.slice(0, 1).toUpperCase()}</div>
+      <CompanyLogoBadge name={o.company} logoUrl={o.companyLogoUrl} />
       <div className="op-main">
         <div className="op-title">
           <div>
@@ -910,14 +924,17 @@ function Opportunities() {
               return (
                 <div className="card" key={app.id} style={{ padding: 18 }}>
                   <div className="op-title">
-                    <div>
-                      <b>
-                        {app.companyName} — {app.driveTitle}
-                      </b>
-                      <small>
-                        Applied {new Date(app.appliedAt).toLocaleDateString('en-IN')} • Current Round:{' '}
-                        <b>{pipe?.currentStageName || app.currentRound}</b>
-                      </small>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <CompanyLogoBadge name={app.companyName} logoUrl={app.companyLogoUrl} />
+                      <div>
+                        <b>
+                          {app.companyName} — {app.driveTitle}
+                        </b>
+                        <small>
+                          Applied {new Date(app.appliedAt).toLocaleDateString('en-IN')} • Current Round:{' '}
+                          <b>{pipe?.currentStageName || app.currentRound}</b>
+                        </small>
+                      </div>
                     </div>
                     <span className="tag green">{(pipe?.stageStatus || app.status).replace(/_/g, ' ')}</span>
                   </div>
@@ -1719,7 +1736,7 @@ function Eligibility() {
         ) : (
           evaluated.map(({ opportunity: o, eligible, reasons }) => (
             <div className="drive-row" key={o.id}>
-              <div className="company-logo">{o.company[0]}</div>
+              <CompanyLogoBadge name={o.company} logoUrl={o.companyLogoUrl} />
               <div>
                 <b>
                   {o.role} — {o.company}
@@ -2635,6 +2652,7 @@ export function StudentPortalApp() {
           ) : (
             <Routes>
               <Route path="/" element={<Dashboard />} />
+              <Route path="/login" element={<Navigate to="/" replace />} />
               <Route path="/opportunities" element={<Opportunities />} />
               <Route path="/calendar" element={<Calendar />} />
               <Route path="/hackathons" element={<Navigate to="/opportunities?tab=hackathons" replace />} />

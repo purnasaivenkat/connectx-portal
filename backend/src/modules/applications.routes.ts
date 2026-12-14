@@ -11,6 +11,7 @@ import { mapApplication } from '../utils/mappers.js';
 import { assertPdfBuffer, pdfUpload, signResumeMap, signResumeUrl } from '../utils/pdfUpload.js';
 import { hasPermission } from '../utils/permissions.js';
 import { asyncHandler, sendCreated, sendSuccess } from '../utils/response.js';
+import { readMediaFallbackMap } from './operations.routes.js';
 
 export const applicationsRouter = Router();
 
@@ -37,13 +38,15 @@ const BulkStatusSchema = z.object({
 });
 
 async function hydrateApplications(rows: Record<string, any>[]) {
-  const signedMap = await signResumeMap(
-    rows.map((r) => r.resume_version_url ?? r.students?.resume_storage_path)
-  );
+  const [signedMap, companyFallback] = await Promise.all([
+    signResumeMap(rows.map((r) => r.resume_version_url ?? r.students?.resume_storage_path)),
+    readMediaFallbackMap('media_fallback_companies'),
+  ]);
   return rows.map((row) => {
     const rawPath = row.resume_version_url ?? row.students?.resume_storage_path;
     const signed = rawPath ? signedMap.get(rawPath) ?? rawPath : null;
-    return mapApplication(row, signed);
+    const companyId = row.placement_drives?.company_id;
+    return mapApplication(row, signed, companyId ? companyFallback[companyId]?.imageUrl : null);
   });
 }
 
@@ -59,7 +62,7 @@ applicationsRouter.get(
 
     let query = supabaseAdmin
       .from('applications')
-      .select('*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*))')
+      .select('*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*))')
       .order('applied_at', { ascending: false });
 
     if (driveId && driveId !== 'ALL') query = query.eq('drive_id', driveId);
@@ -100,7 +103,7 @@ applicationsRouter.get(
 
     const { data, error } = await supabaseAdmin
       .from('applications')
-      .select('*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*))')
+      .select('*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*))')
       .eq('student_id', student.id)
       .order('applied_at', { ascending: false });
 
@@ -261,7 +264,7 @@ applicationsRouter.post(
           .from('applications')
           .update({ ...applicationFields, applied_at: new Date().toISOString() })
           .eq('id', existingApp.id)
-          .select('*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*))')
+          .select('*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*))')
           .single()
       : await supabaseAdmin
           .from('applications')
@@ -270,7 +273,7 @@ applicationsRouter.post(
             student_id: student.id,
             ...applicationFields,
           })
-          .select('*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*))')
+          .select('*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*))')
           .single();
 
     if (error || !created) {
@@ -377,13 +380,21 @@ applicationsRouter.post(
         resume_source: 'slot_custom',
       })
       .eq('id', appId)
-      .select('*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*))')
+      .select('*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*))')
       .single();
 
     if (updateErr || !updated) throw badRequest(updateErr?.message || 'Failed to update slot resume');
 
-    const signed = await signResumeUrl(slotPath);
-    return sendSuccess(res, mapApplication(updated, signed), 'Slot-specific PDF resume uploaded');
+    const [signed, companyFallback] = await Promise.all([
+      signResumeUrl(slotPath),
+      readMediaFallbackMap('media_fallback_companies'),
+    ]);
+    const cid = updated.placement_drives?.company_id;
+    return sendSuccess(
+      res,
+      mapApplication(updated, signed, cid ? companyFallback[cid]?.imageUrl : null),
+      'Slot-specific PDF resume uploaded'
+    );
   })
 );
 
@@ -403,7 +414,7 @@ applicationsRouter.patch(
       .from('applications')
       .update(patch)
       .in('id', ids)
-      .select('*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*))');
+      .select('*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*))');
 
     if (error) throw badRequest(error.message);
 
@@ -485,7 +496,7 @@ applicationsRouter.patch(
 
     const { data: refreshed } = await supabaseAdmin
       .from('applications')
-      .select('*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*))')
+      .select('*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*))')
       .in('id', ids);
 
     await recordAuditLog(req.user, `APPLICATIONS_BULK_${status.toUpperCase()}`, `applications:${ids.length}`);
@@ -539,7 +550,7 @@ applicationsRouter.patch(
       .from('applications')
       .update({ status: 'withdrawn' })
       .eq('id', app.id)
-      .select('*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*))')
+      .select('*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*))')
       .single();
 
     if (error || !updated) throw badRequest(error?.message || 'Withdrawal failed');

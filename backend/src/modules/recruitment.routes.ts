@@ -8,6 +8,7 @@ import { badRequest, forbidden, notFound } from '../utils/errors.js';
 import { mapPipelineItem, mapStageHistory } from '../utils/mappers.js';
 import { hasPermission } from '../utils/permissions.js';
 import { asyncHandler, sendCreated, sendSuccess } from '../utils/response.js';
+import { readMediaFallbackMap } from './operations.routes.js';
 
 export const recruitmentRouter = Router();
 
@@ -81,10 +82,13 @@ function deriveOverallStatus(stageStatus: string): string {
 async function hydratePipelineRows(rows: Record<string, any>[]) {
   if (rows.length === 0) return [];
   const appIds = rows.map((r) => r.application_id);
-  const { data: histories } = await supabaseAdmin
-    .from('candidate_stage_history')
-    .select('*')
-    .in('application_id', appIds);
+  const [{ data: histories }, companyFallback] = await Promise.all([
+    supabaseAdmin
+      .from('candidate_stage_history')
+      .select('*')
+      .in('application_id', appIds),
+    readMediaFallbackMap('media_fallback_companies'),
+  ]);
 
   const histByApp = new Map<string, any[]>();
   for (const h of histories ?? []) {
@@ -92,7 +96,10 @@ async function hydratePipelineRows(rows: Record<string, any>[]) {
     arr.push(h);
     histByApp.set(h.application_id, arr);
   }
-  return rows.map((r) => mapPipelineItem(r, histByApp.get(r.application_id) ?? []));
+  return rows.map((r) => {
+    const cid = r.applications?.placement_drives?.company_id;
+    return mapPipelineItem(r, histByApp.get(r.application_id) ?? [], cid ? companyFallback[cid]?.imageUrl : null);
+  });
 }
 
 async function recalculateStudentPlacementStatus(studentId: string) {
@@ -207,7 +214,7 @@ recruitmentRouter.get(
 
     let query = supabaseAdmin
       .from('recruitment_pipeline')
-      .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, ctc_numeric_lpa, companies(name)), students(*, user_profiles!students_user_id_fkey(*)))')
+      .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, company_id, ctc_numeric_lpa, companies(*)), students(*, user_profiles!students_user_id_fkey(*)))')
       .order('updated_at', { ascending: false });
 
     if (appIds) {
@@ -243,7 +250,7 @@ recruitmentRouter.get(
 
     const { data, error } = await supabaseAdmin
       .from('recruitment_pipeline')
-      .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, ctc_numeric_lpa, companies(name)), students(*, user_profiles!students_user_id_fkey(*)))')
+      .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, company_id, ctc_numeric_lpa, companies(*)), students(*, user_profiles!students_user_id_fkey(*)))')
       .in('application_id', appIds)
       .order('updated_at', { ascending: false });
 
@@ -382,7 +389,7 @@ recruitmentRouter.post(
 
     const { data: hydrated } = await supabaseAdmin
       .from('recruitment_pipeline')
-      .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, companies(name)), students(*, user_profiles!students_user_id_fkey(*)))')
+      .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, company_id, companies(*)), students(*, user_profiles!students_user_id_fkey(*)))')
       .eq('id', pipeId)
       .single();
 
@@ -432,7 +439,7 @@ recruitmentRouter.patch(
     const pipeId = String(req.params.id);
     const { data: existing, error: fetchErr } = await supabaseAdmin
       .from('recruitment_pipeline')
-      .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, ctc_numeric_lpa, companies(name)), students(*, user_profiles!students_user_id_fkey(*)))')
+      .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, company_id, ctc_numeric_lpa, companies(*)), students(*, user_profiles!students_user_id_fkey(*)))')
       .eq('id', pipeId)
       .maybeSingle();
 
@@ -610,7 +617,7 @@ recruitmentRouter.patch(
 
     const { data: refreshed } = await supabaseAdmin
       .from('recruitment_pipeline')
-      .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, ctc_numeric_lpa, companies(name)), students(*, user_profiles!students_user_id_fkey(*)))')
+      .select('*, recruitment_stages(*), applications(*, placement_drives(id, title, company_id, ctc_numeric_lpa, companies(*)), students(*, user_profiles!students_user_id_fkey(*)))')
       .eq('id', existing.id)
       .single();
 

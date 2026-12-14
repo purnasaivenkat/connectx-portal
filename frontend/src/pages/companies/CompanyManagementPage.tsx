@@ -1,10 +1,47 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Briefcase, Building2, Edit3, ExternalLink, Mail, MapPin, Phone, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  Briefcase,
+  Building2,
+  Edit3,
+  ExternalLink,
+  Image as ImageIcon,
+  Mail,
+  MapPin,
+  Phone,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { Company, CompanyTier } from '@/types';
 import { useAuth } from '@/context/AuthContext';
-import { companiesService } from '@/services/api';
+import { companiesService, mediaService } from '@/services/api';
+import { API_CONFIG } from '@/services/api/apiClient';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader } from '@/components/ui';
+
+function compressLogoFallback(file: File, maxDim = 256): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image'));
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return reject(new Error('Canvas unavailable'));
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/png', 0.9));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export function CompanyManagementPage() {
   const { can } = useAuth();
@@ -17,6 +54,7 @@ export function CompanyManagementPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Company | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -31,6 +69,7 @@ export function CompanyManagementPage() {
     hrContactPhone: '',
     avgCtcLpa: 14,
     mouSigned: false,
+    logoUrl: '',
     notes: '',
   });
 
@@ -69,28 +108,55 @@ export function CompanyManagementPage() {
       hrContactPhone: c.hrContactPhone || '',
       avgCtcLpa: c.avgCtcLpa,
       mouSigned: c.mouSigned,
+      logoUrl: c.logoUrl || '',
       notes: c.notes || '',
     });
     setCreateOpen(true);
   };
 
+  const handleUploadLogo = async (file: File) => {
+    setError(null);
+    if (!file.type.startsWith('image/')) {
+      setError('Please select a PNG, JPEG, WEBP, or GIF company logo image.');
+      return;
+    }
+    setUploadingLogo(true);
+    try {
+      if (API_CONFIG.useMockApi) {
+        const dataUrl = await compressLogoFallback(file);
+        setForm((prev) => ({ ...prev, logoUrl: dataUrl }));
+      } else {
+        const uploaded = await mediaService.uploadImage(file, 'companies');
+        setForm((prev) => ({ ...prev, logoUrl: uploaded.publicUrl }));
+      }
+    } catch {
+      try {
+        const fallback = await compressLogoFallback(file);
+        setForm((prev) => ({ ...prev, logoUrl: fallback }));
+      } catch {
+        setError('Could not upload selected company logo image.');
+      }
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || uploadingLogo) return;
     setError(null);
     setSaving(true);
     try {
+      const payload = {
+        ...form,
+        logoUrl: form.logoUrl.trim() || undefined,
+        status: (form.mouSigned ? 'active' : 'onboarding') as 'active' | 'onboarding',
+      };
       if (editingCompanyId) {
-        const updated = await companiesService.update(editingCompanyId, {
-          ...form,
-          status: form.mouSigned ? 'active' : 'onboarding',
-        });
+        const updated = await companiesService.update(editingCompanyId, payload);
         setCompanies((prev) => prev.map((c) => (c.id === editingCompanyId ? updated : c)));
       } else {
-        const created = await companiesService.create({
-          ...form,
-          status: form.mouSigned ? 'active' : 'onboarding',
-        });
+        const created = await companiesService.create(payload);
         setCompanies((prev) => [created, ...prev]);
       }
       setCreateOpen(false);
@@ -106,6 +172,7 @@ export function CompanyManagementPage() {
         hrContactPhone: '',
         avgCtcLpa: 14,
         mouSigned: false,
+        logoUrl: '',
         notes: '',
       });
     } catch (err) {
@@ -213,15 +280,7 @@ export function CompanyManagementPage() {
         <EmptyState
           icon={<Building2 className="h-5 w-5" />}
           title="No partner companies added yet"
-          description="Add corporate recruiters to manage HR contacts, MOUs, and campus placement drives."
-          action={
-            can('companies:write') && (
-              <Button size="sm" onClick={() => setCreateOpen(true)}>
-                <Plus className="h-4 w-4" />
-                Add Partner Company
-              </Button>
-            )
-          }
+          description="Use the Add Partner Company button in the top-right to onboard corporate recruiters, HR contacts, logos, and MOUs."
         />
       ) : (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
@@ -230,8 +289,16 @@ export function CompanyManagementPage() {
             <div>
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-uai-royal-tint text-uai-navy">
-                    <Building2 className="h-5 w-5" />
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-uai-royal-tint text-uai-navy">
+                    {company.logoUrl ? (
+                      <img
+                        src={company.logoUrl}
+                        alt={`${company.name} logo`}
+                        className="h-full w-full bg-white object-contain p-1"
+                      />
+                    ) : (
+                      <Building2 className="h-5 w-5" />
+                    )}
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-uai-navy">{company.name}</h3>
@@ -444,6 +511,60 @@ export function CompanyManagementPage() {
             </div>
           </div>
 
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Company Logo (Displayed in Student Portal)
+            </label>
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white text-uai-navy">
+                {form.logoUrl ? (
+                  <img
+                    src={form.logoUrl}
+                    alt="Company logo preview"
+                    className="h-full w-full object-contain p-1"
+                  />
+                ) : (
+                  <Building2 className="h-5 w-5 text-slate-400" />
+                )}
+              </div>
+              <div className="flex flex-1 flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-uai-navy hover:bg-slate-50">
+                    <ImageIcon className="h-3.5 w-3.5" />
+                    {uploadingLogo ? 'Uploading...' : 'Upload Logo (PNG/JPG/WEBP)'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      disabled={uploadingLogo}
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (file) void handleUploadLogo(file);
+                      }}
+                    />
+                  </label>
+                  {form.logoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, logoUrl: '' })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" /> Remove
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="url"
+                  value={form.logoUrl.startsWith('data:') ? '' : form.logoUrl}
+                  onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
+                  placeholder="Or paste https://... company logo URL"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
           <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
             <input
               type="checkbox"
@@ -455,10 +576,10 @@ export function CompanyManagementPage() {
           </label>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" disabled={saving} onClick={() => setCreateOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving || uploadingLogo} onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" loading={saving}>Save Company</Button>
+            <Button type="submit" loading={saving} disabled={uploadingLogo}>Save Company</Button>
           </div>
         </form>
       </Modal>

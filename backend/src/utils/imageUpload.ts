@@ -45,7 +45,7 @@ export function assertImageBuffer(file: Express.Multer.File): string {
 let mediaBucketReady = false;
 
 export async function uploadPortalImage(params: {
-  folder: 'hackathons' | 'achievements' | 'branding' | 'avatars';
+  folder: 'hackathons' | 'achievements' | 'branding' | 'avatars' | 'companies';
   ownerId: string;
   file: Express.Multer.File;
 }): Promise<{ storagePath: string; publicUrl: string }> {

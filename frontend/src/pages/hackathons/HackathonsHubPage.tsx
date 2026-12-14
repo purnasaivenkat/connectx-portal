@@ -121,15 +121,7 @@ export function HackathonsHubPage() {
         <EmptyState
           icon={<Trophy className="h-5 w-5" />}
           title="No hackathons scheduled yet"
-          description="Launch a campus or corporate-sponsored hackathon to publish it to the Student Portal."
-          action={
-            can('hackathons:write') && (
-              <Button size="sm" onClick={() => setCreateOpen(true)}>
-                <Plus className="h-4 w-4" />
-                Create Hackathon
-              </Button>
-            )
-          }
+          description="Use the top-right Create Hackathon button to publish a hackathon to the Student Portal."
         />
       ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">

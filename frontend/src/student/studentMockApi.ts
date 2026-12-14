@@ -23,6 +23,7 @@ import type {
 export interface StudentOpportunity {
   id: string;
   company: string;
+  companyLogoUrl?: string;
   role: string;
   title: string;
   type: string;
@@ -135,6 +136,7 @@ function mapDriveToOpportunity(d: PlacementDrive): StudentOpportunity {
   return {
     id: d.id,
     company: d.companyName,
+    companyLogoUrl: d.companyLogoUrl,
     role: d.roleName,
     title: d.title,
     type: d.driveType === 'internship' ? 'Internship' : d.driveType === 'ppo_internship' ? 'PPO + Intern' : 'Full-time',

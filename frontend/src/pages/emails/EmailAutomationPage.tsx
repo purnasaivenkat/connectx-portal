@@ -1030,15 +1030,7 @@ export function EmailAutomationPage() {
                 <EmptyState
                   icon={<Mail className="h-5 w-5" />}
                   title="No manual campaigns yet"
-                  description="Launch a targeted bulk announcement or reminder campaign to any student batch."
-                  action={
-                    can('emails:send') && (
-                      <Button size="sm" onClick={() => setComposeOpen(true)}>
-                        <Plus className="h-4 w-4" />
-                        New Email Campaign
-                      </Button>
-                    )
-                  }
+                  description="Use the top-right New Email Campaign button to launch a targeted bulk announcement or reminder."
                 />
               </div>
             ) : (

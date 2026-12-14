@@ -145,13 +145,8 @@ export function DashboardPage() {
           />
           <div className="divide-y divide-slate-100">
             {activeDrives.length === 0 ? (
-              <div className="flex flex-col items-center gap-2.5 px-5 py-8 text-center text-xs text-slate-500">
-                <p>No active placement drives yet.</p>
-                <Link to="/drives">
-                  <Button size="sm" variant="outline">
-                    <Briefcase className="h-3.5 w-3.5" /> Create Placement Drive
-                  </Button>
-                </Link>
+              <div className="px-5 py-8 text-center text-xs text-slate-500">
+                No active placement drives yet. Use <span className="font-semibold text-uai-royal">All Drives</span> above to add a company or create a placement slot.
               </div>
             ) : (
               activeDrives.map((drive) => (

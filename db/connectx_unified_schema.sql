@@ -163,10 +163,13 @@ CREATE TABLE IF NOT EXISTS public.companies (
   mou_signed BOOLEAN NOT NULL DEFAULT FALSE,
   status company_status NOT NULL DEFAULT 'onboarding',
   avg_ctc_lpa NUMERIC(6, 2) NOT NULL DEFAULT 0,
+  logo_url TEXT,
   notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS logo_url TEXT;
 
 -- 3.4 Placement Drives (Company Slots + Eligibility Criteria)
 CREATE TABLE IF NOT EXISTS public.placement_drives (
@@ -773,6 +776,7 @@ SELECT
   tier,
   website,
   hq_location,
+  logo_url,
   status
 FROM public.companies
 WHERE status = 'active';

@@ -65,6 +65,7 @@ export interface Company {
   mouSigned: boolean;
   status: CompanyStatus;
   avgCtcLpa: number;
+  logoUrl?: string;
   totalDrivesCount: number;
   totalHiresCount: number;
   notes?: string;
@@ -147,6 +148,7 @@ export interface PlacementDrive {
   id: string;
   companyId: string;
   companyName: string;
+  companyLogoUrl?: string;
   title: string;
   roleName: string;
   driveType: DriveType;
@@ -186,6 +188,7 @@ export interface Application {
   driveId: string;
   driveTitle: string;
   companyName: string;
+  companyLogoUrl?: string;
   studentId: string;
   studentName: string;
   studentRollNumber: string;
@@ -269,6 +272,7 @@ export interface CandidatePipelineItem {
   driveId: string;
   driveTitle: string;
   companyName: string;
+  companyLogoUrl?: string;
   studentId: string;
   studentName: string;
   studentRollNumber: string;

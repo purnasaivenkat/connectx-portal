@@ -610,15 +610,7 @@ export function StudentManagementPage() {
             <EmptyState
               icon={<Search className="h-5 w-5" />}
               title="No students match this cohort / filter"
-              description="Add a student manually or import an Excel/CSV roster directly into this cohort."
-              action={
-                can('students:write') && (
-                  <Button size="sm" onClick={openCreateModal}>
-                    <Plus className="h-4 w-4" />
-                    Add Student
-                  </Button>
-                )
-              }
+              description="Use the top-right Add Student or Import Excel buttons to enroll students directly into this cohort."
             />
           </div>
         ) : (

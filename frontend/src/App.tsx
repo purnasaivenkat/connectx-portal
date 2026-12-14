@@ -65,6 +65,7 @@ function PortalRoutes() {
     <Routes>
       <Route element={<AdminLayout />}>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/login" element={<Navigate to="/dashboard" replace />} />
         <Route
           path="/dashboard"
           element={

@@ -642,15 +642,25 @@
 }
 
 .student-portal-scope .company-logo {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 10px;
   background: #EFF6FF;
+  border: 1px solid #DBEAFE;
   color: #1D4ED8;
   display: grid;
   place-items: center;
   font: 700 17px 'Plus Jakarta Sans';
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.student-portal-scope .company-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #ffffff;
+  padding: 3px;
 }
 
 .student-portal-scope .op-main {

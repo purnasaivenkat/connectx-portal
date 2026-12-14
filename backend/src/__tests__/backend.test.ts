@@ -961,5 +961,96 @@ describe('Security Hardening, Email Status & Eligibility Department Guards', () 
       .attach('image', fakePng, { filename: 'logo.png', contentType: 'image/png' });
     expect(adminBrandingOk.status).toBe(201);
     expect(adminBrandingOk.body.data.publicUrl).toContain('portal-media');
+
+    const adminCompanyOk = await request(app)
+      .post('/api/v1/media/upload')
+      .set('Authorization', 'Bearer admin-jwt')
+      .field('folder', 'companies')
+      .attach('image', fakePng, { filename: 'stripe.png', contentType: 'image/png' });
+    expect(adminCompanyOk.status).toBe(201);
+    expect(adminCompanyOk.body.data.storagePath).toContain('companies/11111111-1111-1111-1111-111111111111/');
+  });
+
+  it('persists company logoUrl with safe media_fallback_companies degradation and maps it cleanly', async () => {
+    vi.spyOn(supabaseAuthClient.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'admin-1', email: 'admin@universalai.in' } as any },
+      error: null,
+    });
+    const upsertCalls: any[] = [];
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'admin-1',
+                  email: 'admin@universalai.in',
+                  full_name: 'TPO Admin',
+                  role: 'super_admin',
+                  is_active: true,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'companies') {
+        return {
+          insert: (payload: any) => ({
+            select: () => ({
+              single: async () => {
+                if ('logo_url' in payload) {
+                  return { data: null, error: { message: 'column companies.logo_url does not exist' } };
+                }
+                return {
+                  data: {
+                    id: '11111111-1111-1111-1111-111111111333',
+                    name: payload.name,
+                    industry: payload.industry,
+                    tier: payload.tier,
+                    website: payload.website,
+                    hq_location: payload.hq_location,
+                    hr_contact_name: payload.hr_contact_name,
+                    hr_contact_email: payload.hr_contact_email,
+                    hr_contact_phone: payload.hr_contact_phone,
+                    mou_signed: payload.mou_signed,
+                    status: payload.status,
+                    avg_ctc_lpa: payload.avg_ctc_lpa,
+                  },
+                  error: null,
+                };
+              },
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'system_settings') {
+        return {
+          select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { value: {} }, error: null }) }) }),
+          upsert: async (row: any) => {
+            upsertCalls.push(row);
+            return { error: null };
+          },
+        } as any;
+      }
+      return { insert: async () => ({ error: null }) } as any;
+    });
+
+    const app = createApp();
+    const res = await request(app)
+      .post('/api/v1/companies')
+      .set('Authorization', 'Bearer admin-jwt')
+      .send({
+        name: 'Stripe India',
+        industry: 'FinTech',
+        tier: 'super_dream',
+        logoUrl: 'https://cdn.example/portal-media/companies/stripe.png',
+      });
+    expect(res.status).toBe(201);
+    expect(res.body.data.logoUrl).toBe('https://cdn.example/portal-media/companies/stripe.png');
+    expect(upsertCalls.some((c) => c.key === 'media_fallback_companies')).toBe(true);
   });
 });

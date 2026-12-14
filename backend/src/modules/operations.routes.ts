@@ -58,7 +58,7 @@ mediaRouter.post(
       throw badRequest('An image file (PNG, JPEG, WEBP, GIF) is required', 'FILE_REQUIRED');
     }
     const rawFolder = String(req.body?.folder || 'hackathons').toLowerCase();
-    const allowedFolders = new Set(['hackathons', 'achievements', 'branding', 'avatars']);
+    const allowedFolders = new Set(['hackathons', 'achievements', 'branding', 'avatars', 'companies']);
     if (!allowedFolders.has(rawFolder)) {
       throw badRequest('Invalid media folder');
     }
@@ -66,7 +66,7 @@ mediaRouter.post(
       throw forbidden('Students can only upload profile avatar images', 'FORBIDDEN');
     }
     const uploaded = await uploadPortalImage({
-      folder: rawFolder as 'hackathons' | 'achievements' | 'branding' | 'avatars',
+      folder: rawFolder as 'hackathons' | 'achievements' | 'branding' | 'avatars' | 'companies',
       ownerId: req.user!.userId,
       file: req.file,
     });
@@ -115,7 +115,7 @@ function isSafeExternalLink(value: string): boolean {
   }
 }
 
-const SafeMediaUriSchema = z
+export const SafeMediaUriSchema = z
   .string()
   .max(1_500_000)
   .refine(isSafeMediaUri, 'Image must be a valid HTTP(S) URL, site path, or PNG/JPEG/WEBP/GIF image')
@@ -134,8 +134,14 @@ type MediaFallbackEntry = {
   attachmentUpdatedAt?: string | null;
 };
 
-async function readMediaFallbackMap(
-  settingKey: 'media_fallback_hackathons' | 'media_fallback_achievements' | 'media_fallback_guidelines'
+export type MediaFallbackSettingKey =
+  | 'media_fallback_hackathons'
+  | 'media_fallback_achievements'
+  | 'media_fallback_guidelines'
+  | 'media_fallback_companies';
+
+export async function readMediaFallbackMap(
+  settingKey: MediaFallbackSettingKey
 ): Promise<Record<string, MediaFallbackEntry>> {
   try {
     const res = await supabaseAdmin.from('system_settings').select('value').eq('key', settingKey).maybeSingle();
@@ -149,8 +155,8 @@ async function readMediaFallbackMap(
   return {};
 }
 
-async function writeMediaFallbackEntry(
-  settingKey: 'media_fallback_hackathons' | 'media_fallback_achievements' | 'media_fallback_guidelines',
+export async function writeMediaFallbackEntry(
+  settingKey: MediaFallbackSettingKey,
   id: string,
   entry: MediaFallbackEntry | null
 ): Promise<void> {

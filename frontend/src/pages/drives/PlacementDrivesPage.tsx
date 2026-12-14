@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Briefcase, Calendar, CheckCircle2, Edit3, FolderOpen, MapPin, Plus, Shield, Trash2 } from 'lucide-react';
+import { Briefcase, Calendar, CheckCircle2, Edit3, FolderOpen, Image as ImageIcon, MapPin, Plus, Shield, Trash2, X } from 'lucide-react';
 import {
   type BatchCohort,
   type Company,
@@ -11,7 +11,8 @@ import {
 } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
-import { companiesService, drivesService } from '@/services/api';
+import { companiesService, drivesService, mediaService } from '@/services/api';
+import { API_CONFIG } from '@/services/api/apiClient';
 import { formatDate } from '@/utils/formatters';
 import { buildDefaultStages } from '@/utils/recruitmentStages';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader } from '@/components/ui';
@@ -32,10 +33,12 @@ export function PlacementDrivesPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [companyMode, setCompanyMode] = useState<'existing' | 'new'>('new');
+  const [uploadingCompanyLogo, setUploadingCompanyLogo] = useState(false);
   const [form, setForm] = useState({
     companyId: '',
     newCompanyName: '',
     newCompanyIndustry: 'Technology',
+    newCompanyLogoUrl: '',
     title: '',
     roleName: '',
     driveType: 'full_time' as DriveType,
@@ -87,6 +90,7 @@ export function PlacementDrivesPage() {
       companyId: companies[0]?.id ?? '',
       newCompanyName: '',
       newCompanyIndustry: 'Technology',
+      newCompanyLogoUrl: '',
       title: '',
       roleName: '',
       driveType: 'full_time',
@@ -118,6 +122,7 @@ export function PlacementDrivesPage() {
       companyId: drive.companyId,
       newCompanyName: '',
       newCompanyIndustry: 'Technology',
+      newCompanyLogoUrl: '',
       title: drive.title,
       roleName: drive.roleName,
       driveType: drive.driveType,
@@ -207,6 +212,7 @@ export function PlacementDrivesPage() {
           mouSigned: true,
           status: 'active',
           avgCtcLpa: form.ctcNumericLpa,
+          logoUrl: form.newCompanyLogoUrl.trim() || undefined,
         });
         setCompanies((prev) => [createdCompany, ...prev]);
         targetCompanyId = createdCompany.id;
@@ -289,12 +295,22 @@ export function PlacementDrivesPage() {
         title="Placement Drive Management"
         description="Configure campus drives, Eligibility Engine rules, and selection rounds synced with the Student Portal."
         actions={
-          can('drives:write') && (
-            <Button size="sm" onClick={openCreateModal}>
-              <Plus className="h-4 w-4" />
-              Create Placement Drive
-            </Button>
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            {can('companies:write') && (
+              <Link to="/companies">
+                <Button size="sm" variant="outline">
+                  <Plus className="h-4 w-4" />
+                  Add Partner Company
+                </Button>
+              </Link>
+            )}
+            {can('drives:write') && (
+              <Button size="sm" onClick={openCreateModal}>
+                <Plus className="h-4 w-4" />
+                Create Placement Drive
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -327,15 +343,7 @@ export function PlacementDrivesPage() {
           <EmptyState
             icon={<Briefcase className="h-5 w-5" />}
             title="No placement drives yet"
-            description="Create a campus placement drive with eligibility rules, CTC/stipend, work mode, and selection rounds."
-            action={
-              can('drives:write') && (
-                <Button size="sm" onClick={openCreateModal}>
-                  <Plus className="h-4 w-4" />
-                  Create Placement Drive
-                </Button>
-              )
-            }
+            description="Use the top-right action buttons to add a partner company or create a campus placement drive with eligibility rules and selection rounds."
           />
         ) : (
           filteredDrives.map((drive) => (
@@ -343,8 +351,15 @@ export function PlacementDrivesPage() {
               <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2.5">
+                    {drive.companyLogoUrl && (
+                      <img
+                        src={drive.companyLogoUrl}
+                        alt={`${drive.companyName} logo`}
+                        className="h-7 w-7 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                      />
+                    )}
                     <span className="inline-flex items-center gap-1.5 text-base font-bold text-uai-navy">
-                      <Briefcase className="h-4 w-4 text-uai-royal" />
+                      {!drive.companyLogoUrl && <Briefcase className="h-4 w-4 text-uai-royal" />}
                       {drive.companyName}
                     </span>
                     <span className="text-sm font-medium text-slate-600">— {drive.title}</span>
@@ -537,20 +552,70 @@ export function PlacementDrivesPage() {
                   ))}
                 </select>
               ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <input
-                    required
-                    value={form.newCompanyName}
-                    onChange={(e) => setForm({ ...form, newCompanyName: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                    placeholder="Enter Company Name"
-                  />
-                  <input
-                    value={form.newCompanyIndustry}
-                    onChange={(e) => setForm({ ...form, newCompanyIndustry: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                    placeholder="Industry (e.g., AI / FinTech)"
-                  />
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <input
+                      required
+                      value={form.newCompanyName}
+                      onChange={(e) => setForm({ ...form, newCompanyName: e.target.value })}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      placeholder="Enter Company Name"
+                    />
+                    <input
+                      value={form.newCompanyIndustry}
+                      onChange={(e) => setForm({ ...form, newCompanyIndustry: e.target.value })}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      placeholder="Industry (e.g., AI / FinTech)"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {form.newCompanyLogoUrl && (
+                      <img
+                        src={form.newCompanyLogoUrl}
+                        alt="New company logo"
+                        className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                      />
+                    )}
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-uai-navy hover:bg-slate-50">
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      {uploadingCompanyLogo ? 'Uploading...' : 'Upload Company Logo (Optional)'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        disabled={uploadingCompanyLogo}
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setUploadingCompanyLogo(true);
+                          try {
+                            if (API_CONFIG.useMockApi) {
+                              const reader = new FileReader();
+                              reader.onload = () => setForm((prev) => ({ ...prev, newCompanyLogoUrl: String(reader.result || '') }));
+                              reader.readAsDataURL(file);
+                            } else {
+                              const up = await mediaService.uploadImage(file, 'companies');
+                              setForm((prev) => ({ ...prev, newCompanyLogoUrl: up.publicUrl }));
+                            }
+                          } catch {
+                            setError('Could not upload company logo.');
+                          } finally {
+                            setUploadingCompanyLogo(false);
+                          }
+                        }}
+                      />
+                    </label>
+                    {form.newCompanyLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, newCompanyLogoUrl: '' })}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-rose-600 hover:underline cursor-pointer"
+                      >
+                        <X className="h-3 w-3" /> Clear
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

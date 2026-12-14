@@ -77,7 +77,8 @@ export function mapStudentRecord(
 
 export function mapCompany(
   row: Record<string, any>,
-  stats?: { total_drives_count?: number; total_hires_count?: number } | null
+  stats?: { total_drives_count?: number; total_hires_count?: number } | null,
+  fallbackLogoUrl?: string | null
 ) {
   return {
     id: row.id,
@@ -92,6 +93,7 @@ export function mapCompany(
     mouSigned: Boolean(row.mou_signed),
     status: row.status,
     avgCtcLpa: Number(row.avg_ctc_lpa ?? 0),
+    logoUrl: row.logo_url ?? fallbackLogoUrl ?? undefined,
     totalDrivesCount: Number(stats?.total_drives_count ?? 0),
     totalHiresCount: Number(stats?.total_hires_count ?? 0),
     notes: row.notes ?? undefined,
@@ -115,12 +117,14 @@ export function mapPlacementDrive(
   companyName: string,
   stages: Record<string, any>[] = [],
   stats?: { applicants_count?: number; shortlisted_count?: number; selected_count?: number } | null,
-  createdByLabel = 'Placement Cell'
+  createdByLabel = 'Placement Cell',
+  companyLogoUrl?: string
 ) {
   return {
     id: row.id,
     companyId: row.company_id,
     companyName,
+    companyLogoUrl: companyLogoUrl ?? row.companies?.logo_url ?? undefined,
     title: row.title,
     roleName: row.role_name,
     driveType: row.drive_type,
@@ -162,7 +166,8 @@ export function mapPlacementDrive(
 
 export function mapApplication(
   row: Record<string, any>,
-  signedResumeUrl?: string | null
+  signedResumeUrl?: string | null,
+  fallbackCompanyLogoUrl?: string | null
 ) {
   const drive = row.placement_drives ?? {};
   const company = drive.companies ?? {};
@@ -174,6 +179,7 @@ export function mapApplication(
     driveId: row.drive_id,
     driveTitle: drive.title ?? '',
     companyName: company.name ?? '',
+    companyLogoUrl: company.logo_url ?? fallbackCompanyLogoUrl ?? undefined,
     studentId: row.student_id,
     studentName: profile.full_name ?? '',
     studentRollNumber: student.roll_number ?? '',
@@ -207,7 +213,8 @@ export function mapStageHistory(row: Record<string, any>) {
 
 export function mapPipelineItem(
   row: Record<string, any>,
-  stageHistoryRows: Record<string, any>[] = []
+  stageHistoryRows: Record<string, any>[] = [],
+  fallbackCompanyLogoUrl?: string | null
 ) {
   const app = row.applications ?? {};
   const drive = app.placement_drives ?? {};
@@ -222,6 +229,7 @@ export function mapPipelineItem(
     driveId: app.drive_id ?? drive.id ?? '',
     driveTitle: drive.title ?? '',
     companyName: company.name ?? '',
+    companyLogoUrl: company.logo_url ?? fallbackCompanyLogoUrl ?? undefined,
     studentId: app.student_id ?? student.id ?? '',
     studentName: profile.full_name ?? '',
     studentRollNumber: student.roll_number ?? '',

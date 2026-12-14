@@ -210,15 +210,7 @@ export function PlacementGuidelinesPage() {
           <EmptyState
             icon={<BookOpen className="h-5 w-5" />}
             title="No placement guidelines uploaded yet"
-            description="Upload your official Placement Policy PDF and publish it directly to the Student Portal."
-            action={
-              can('guidelines:write') && (
-                <Button size="sm" onClick={openCreateModal}>
-                  <Plus className="h-4 w-4" />
-                  Add Policy Guideline
-                </Button>
-              )
-            }
+            description="Use the top-right Add Policy Guideline button to upload your official Placement Policy PDF to the Student Portal."
           />
         ) : (
           filtered.map((item) => {

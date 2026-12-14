@@ -329,15 +329,7 @@ export function ApplicationsPage() {
             <EmptyState
               icon={<Filter className="h-5 w-5" />}
               title="No matching applications found"
-              description="Student applications from the Student Portal or manual admin entries will appear here."
-              action={
-                can('applications:moderate') && (
-                  <Button size="sm" onClick={() => setCreateOpen(true)}>
-                    <Plus className="h-4 w-4" />
-                    Record Application
-                  </Button>
-                )
-              }
+              description="Student applications from the Student Portal or manual entries added via the top-right button will appear here."
             />
           </div>
         ) : (
