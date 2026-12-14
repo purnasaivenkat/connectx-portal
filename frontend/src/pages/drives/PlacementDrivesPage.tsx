@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Briefcase, Calendar, CheckCircle2, Edit3, FolderOpen, Image as ImageIcon, MapPin, Plus, Shield, Trash2, X } from 'lucide-react';
+import { Briefcase, Calendar, CheckCircle2, Download, Edit3, FolderOpen, Image as ImageIcon, MapPin, Plus, Shield, Trash2, X } from 'lucide-react';
 import {
   type BatchCohort,
   type Company,
@@ -31,6 +31,7 @@ export function PlacementDrivesPage() {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PlacementDrive | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [downloadingZipId, setDownloadingZipId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [companyMode, setCompanyMode] = useState<'existing' | 'new'>('new');
@@ -419,6 +420,34 @@ export function PlacementDrivesPage() {
                     <Button size="sm" onClick={() => navigate(`/drives/${drive.id}`)}>
                       <FolderOpen className="h-3.5 w-3.5" /> Open Slot Workspace
                     </Button>
+                    {can('applications:read') && drive.applicantsCount > 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        loading={downloadingZipId === drive.id}
+                        disabled={downloadingZipId !== null}
+                        onClick={() => {
+                          setDownloadingZipId(drive.id);
+                          setError(null);
+                          void drivesService
+                            .downloadResumesZip(
+                              drive.id,
+                              `${drive.companyName}_${drive.title}_resumes.zip`.replace(
+                                /[^a-zA-Z0-9._-]+/g,
+                                '_'
+                              )
+                            )
+                            .catch((err) =>
+                              setError(
+                                err instanceof Error ? err.message : 'Failed to download resumes ZIP'
+                              )
+                            )
+                            .finally(() => setDownloadingZipId(null));
+                        }}
+                      >
+                        <Download className="h-3.5 w-3.5" /> Resumes (.zip)
+                      </Button>
+                    )}
                     {can('drives:write') && (
                       <Button variant="outline" size="sm" onClick={() => openEditModal(drive)}>
                         <Edit3 className="h-3.5 w-3.5" /> Edit

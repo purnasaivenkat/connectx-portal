@@ -99,11 +99,21 @@
 .student-portal-scope .student-chip {
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  padding: 16px 10px;
+  padding: 14px 10px;
   display: flex;
   gap: 10px;
   align-items: center;
   margin: 0 0 22px;
+  border-radius: 10px;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.student-portal-scope .student-chip:hover,
+.student-portal-scope .student-chip.active {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .student-portal-scope .avatar {
@@ -278,9 +288,33 @@
   display: inline-block;
   width: 7px;
   height: 7px;
-  background: #2563EB;
+  background: #10B981;
   border-radius: 50%;
   margin-right: 6px;
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  animation: liveStatusPulse 2.2s infinite;
+}
+
+@keyframes liveStatusPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .student-portal-scope *,
+  .student-portal-scope *::before,
+  .student-portal-scope *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
 }
 
 .student-portal-scope .switch-portal-btn {
@@ -452,6 +486,13 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: var(--shadow);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.student-portal-scope .stat-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(11, 30, 61, 0.08);
+  border-color: #bfdbfe;
 }
 
 .student-portal-scope .stat-card {
@@ -657,6 +698,168 @@
   display: flex;
   gap: 14px;
   box-shadow: var(--shadow);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.student-portal-scope .op-card:hover,
+.student-portal-scope .hack-card:hover,
+.student-portal-scope .interview-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 26px rgba(11, 30, 61, 0.09);
+  border-color: #93c5fd;
+}
+
+/* Integrated Full-Width Centered Opportunities Hub Header */
+.student-portal-scope .hub-hero-banner {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border-radius: 16px;
+  border: 1px solid #bfdbfe;
+  background:
+    radial-gradient(circle at 12% 18%, rgba(16, 185, 129, 0.14), transparent 46%),
+    radial-gradient(circle at 88% 20%, rgba(37, 99, 235, 0.16), transparent 48%),
+    linear-gradient(135deg, #ffffff 0%, #eff6ff 55%, #ecfdf5 100%);
+  padding: 22px 20px 18px;
+  margin-bottom: 18px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 8px 24px rgba(11, 30, 61, 0.05);
+  animation: hubFadeUp 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.student-portal-scope .hub-hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: #065f46;
+  background: #d1fae5;
+  border: 1px solid #a7f3d0;
+}
+
+.student-portal-scope .hub-hero-title {
+  width: 100%;
+  max-width: 100%;
+  margin: 4px 0 0;
+  text-align: center;
+  font: 700 22px/1.25 'Plus Jakarta Sans', 'Inter', sans-serif;
+  color: #0b1e3d;
+  letter-spacing: -0.02em;
+}
+
+.student-portal-scope .hub-hero-subtitle {
+  margin: 0;
+  max-width: 720px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.student-portal-scope .hub-center-tabs {
+  margin-top: 10px;
+  max-width: 100%;
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 4px 14px rgba(11, 30, 61, 0.06);
+  backdrop-filter: blur(8px);
+}
+
+.student-portal-scope .hub-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: transform 0.18s ease, background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.student-portal-scope .hub-tab-btn:hover {
+  background: #eff6ff;
+  color: #1d4ed8;
+  transform: translateY(-1px);
+}
+
+.student-portal-scope .hub-tab-btn.hub-tab-center {
+  border-color: rgba(29, 78, 216, 0.22);
+  background: rgba(239, 246, 255, 0.72);
+}
+
+.student-portal-scope .hub-tab-btn.active {
+  background: linear-gradient(135deg, #0b1e3d 0%, #1d4ed8 100%);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(29, 78, 216, 0.28);
+}
+
+.student-portal-scope .hub-tab-count {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #0b1e3d;
+}
+
+.student-portal-scope .hub-tab-btn.active .hub-tab-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.student-portal-scope .hub-substrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.student-portal-scope .hub-substrip-note {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.student-portal-scope .hub-view-panel {
+  animation: hubFadeUp 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.student-portal-scope .hub-card-animate {
+  animation: hubFadeUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes hubFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .student-portal-scope .company-logo {
@@ -1333,12 +1536,100 @@
   cursor: pointer;
 }
 
+.student-portal-scope .ach-image-btn.ach-slide-next {
+  animation: achSlideInNext 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.student-portal-scope .ach-image-btn.ach-slide-prev {
+  animation: achSlideInPrev 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.student-portal-scope .ach-caption-enter {
+  animation: achCaptionFade 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.student-portal-scope .ach-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(15, 23, 42, 0.25);
+  z-index: 3;
+}
+
+.student-portal-scope .ach-progress-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #10b981 0%, #3b82f6 100%);
+  animation: achProgressFill 4.5s linear forwards;
+}
+
+.student-portal-scope .ach-progress-fill.paused {
+  animation-play-state: paused;
+}
+
+@keyframes achSlideInNext {
+  from {
+    opacity: 0;
+    transform: translateX(30px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes achSlideInPrev {
+  from {
+    opacity: 0;
+    transform: translateX(-30px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes achCaptionFade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes achProgressFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes achModalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
 .student-portal-scope .ach-image-el {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.35s ease;
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .student-portal-scope .ach-image-btn:hover .ach-image-el {
@@ -1498,6 +1789,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  animation: achModalPop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .student-portal-scope .ach-modal-top {
@@ -2258,6 +2550,19 @@
   }
   .student-portal-scope .page-header h1 {
     font-size: 27px;
+  }
+  .student-portal-scope .hub-hero-banner {
+    padding: 18px 14px 16px;
+  }
+  .student-portal-scope .hub-hero-title {
+    font-size: 19px;
+  }
+  .student-portal-scope .hub-center-tabs {
+    width: 100%;
+  }
+  .student-portal-scope .hub-tab-btn {
+    padding: 8px 10px;
+    font-size: 12px;
   }
   .student-portal-scope .banner {
     align-items: flex-start;

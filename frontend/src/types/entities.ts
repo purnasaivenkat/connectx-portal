@@ -145,6 +145,10 @@ export interface SystemStructureConfig {
   emailPreferences?: EmailPreferencesConfig;
   academicCycle?: string;
   institutionName?: string;
+  placementCellEmail?: string;
+  maxOffersPerStudent?: number;
+  dreamTierThresholdLpa?: number;
+  superDreamThresholdLpa?: number;
   registrationCodeRequired?: boolean;
 }
 

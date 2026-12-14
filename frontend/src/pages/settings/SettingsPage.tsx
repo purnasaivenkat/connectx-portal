@@ -388,6 +388,13 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => {
+    const paramTab = searchParams.get('tab') as TopTab | null;
+    if (paramTab) {
+      setActiveTab(paramTab);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
     setBrandingForm(branding);
   }, [branding]);
 
@@ -767,12 +774,31 @@ export function SettingsPage() {
     setSaving(true);
     setError(null);
     try {
+      if (settings && settings.superDreamThresholdLpa < settings.dreamTierThresholdLpa) {
+        setError('Super Dream threshold (LPA) must be greater than or equal to Dream threshold (LPA).');
+        setSaving(false);
+        return;
+      }
       if (settings) {
-        const updatedSettings = await settingsService.updateSettings(settings);
+        const updatedSettings = await settingsService.updateSettings({
+          ...settings,
+          institutionName: brandingForm.fullName.trim() || settings.institutionName,
+        });
         setSettings(updatedSettings);
       }
       const updatedBrand = await settingsService.updateBranding(brandingForm);
-      setStructureSnapshot({ branding: updatedBrand });
+      setStructureSnapshot({
+        branding: updatedBrand,
+        ...(settings
+          ? {
+              academicCycle: settings.academicCycle,
+              placementCellEmail: settings.placementCellEmail,
+              maxOffersPerStudent: settings.maxOffersPerStudent,
+              dreamTierThresholdLpa: settings.dreamTierThresholdLpa,
+              superDreamThresholdLpa: settings.superDreamThresholdLpa,
+            }
+          : {}),
+      });
       await reloadStructure();
       notify('Placement rules & portal branding saved.');
     } catch (err) {
@@ -1893,10 +1919,13 @@ export function SettingsPage() {
               Displayed on the Sign-In screen, Admin Sidebar, and Student Portal.
             </p>
             <div className="mt-4 flex items-center gap-4">
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-uai-border bg-white p-1">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-uai-border bg-white p-1">
                 <img
                   src={brandingForm.logoUrl || '/connectx-logo.jpeg'}
                   alt="Portal Logo"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = '/connectx-logo.jpeg';
+                  }}
                   className="h-full w-full rounded-xl object-contain"
                 />
               </div>
@@ -1995,17 +2024,22 @@ export function SettingsPage() {
                     <input
                       type="number"
                       min={1}
+                      max={10}
                       value={settings.maxOffersPerStudent}
                       onChange={(e) =>
                         setSettings({ ...settings, maxOffersPerStudent: Number(e.target.value) })
                       }
                       className="w-full rounded-lg border border-slate-300 px-3 py-2"
                     />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Maximum offers a student can hold/accept in this cycle before new applications &amp; offer acceptances lock.
+                    </p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700">Dream Threshold (LPA)</label>
                     <input
                       type="number"
+                      min={0}
                       step="0.5"
                       value={settings.dreamTierThresholdLpa}
                       onChange={(e) =>
@@ -2013,11 +2047,15 @@ export function SettingsPage() {
                       }
                       className="w-full rounded-lg border border-slate-300 px-3 py-2"
                     />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Full-time offers at or above this CTC are classified as Dream tier.
+                    </p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700">Super Dream (LPA)</label>
                     <input
                       type="number"
+                      min={0}
                       step="0.5"
                       value={settings.superDreamThresholdLpa}
                       onChange={(e) =>
@@ -2025,6 +2063,9 @@ export function SettingsPage() {
                       }
                       className="w-full rounded-lg border border-slate-300 px-3 py-2"
                     />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Minimum CTC benchmark for Super Dream offers.
+                    </p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700">Sender Domain</label>

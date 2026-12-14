@@ -37,6 +37,7 @@ export function ApplicationsPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [downloadingZip, setDownloadingZip] = useState(false);
   const [confirmRejectOpen, setConfirmRejectOpen] = useState(false);
 
   const [form, setForm] = useState({
@@ -295,6 +296,43 @@ export function ApplicationsPage() {
                 All Companies ({companyGroups.length})
               </Button>
             )}
+            {selectedCompany &&
+              (() => {
+                const targetDrive =
+                  driveFilter !== 'ALL'
+                    ? visibleCompanyDrives.find((d) => d.id === driveFilter)
+                    : visibleCompanyDrives.length === 1
+                    ? visibleCompanyDrives[0]
+                    : undefined;
+                if (!targetDrive) return null;
+                return (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={downloadingZip}
+                    disabled={downloadingZip}
+                    onClick={() => {
+                      setDownloadingZip(true);
+                      setError(null);
+                      void drivesService
+                        .downloadResumesZip(
+                          targetDrive.id,
+                          `${targetDrive.companyName}_${targetDrive.title}_resumes.zip`.replace(
+                            /[^a-zA-Z0-9._-]+/g,
+                            '_'
+                          )
+                        )
+                        .catch((err) =>
+                          setError(err instanceof Error ? err.message : 'Failed to download resumes ZIP')
+                        )
+                        .finally(() => setDownloadingZip(false));
+                    }}
+                  >
+                    <Download className="h-4 w-4" />
+                    Download Resumes (.zip)
+                  </Button>
+                );
+              })()}
             {filteredApplications.length > 0 && (
               <Button
                 variant="outline"

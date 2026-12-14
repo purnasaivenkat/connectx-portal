@@ -7,6 +7,7 @@ import {
   Briefcase,
   Calendar,
   ClipboardList,
+  Download,
   ExternalLink,
   Eye,
   Layers,
@@ -99,6 +100,7 @@ export function DriveSlotWorkspacePage() {
   });
 
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [downloadingZip, setDownloadingZip] = useState(false);
   const [savingStages, setSavingStages] = useState(false);
   const [savingCandidate, setSavingCandidate] = useState(false);
   const [savingEvent, setSavingEvent] = useState(false);
@@ -419,6 +421,31 @@ export function DriveSlotWorkspacePage() {
         description={`${drive.roleName} • ${drive.ctcDisplay} • ${drive.location} (${drive.workMode})`}
         actions={
           <div className="flex flex-wrap gap-2">
+            {can('applications:read') && (
+              <Button
+                variant="outline"
+                size="sm"
+                loading={downloadingZip}
+                disabled={downloadingZip}
+                onClick={() => {
+                  setDownloadingZip(true);
+                  setError(null);
+                  void drivesService
+                    .downloadResumesZip(
+                      drive.id,
+                      `${drive.companyName}_${drive.title}_resumes.zip`.replace(/[^a-zA-Z0-9._-]+/g, '_')
+                    )
+                    .then(() => setBanner('Downloaded all collected applicant resumes as ZIP.'))
+                    .catch((err) =>
+                      setError(err instanceof Error ? err.message : 'Failed to download resumes ZIP')
+                    )
+                    .finally(() => setDownloadingZip(false));
+                }}
+              >
+                <Download className="h-4 w-4" />
+                Download Resumes (.zip)
+              </Button>
+            )}
             {can('drives:write') && (
               <Button variant="outline" size="sm" onClick={openStagesModal}>
                 <Settings2 className="h-4 w-4" />

@@ -1592,7 +1592,13 @@ settingsRouter.get(
   asyncHandler(async (_req, res) => {
     const [structure, platformRes, regConfig] = await Promise.all([
       getSystemStructureConfig(),
-      supabaseAdmin.from('platform_settings').select('academic_cycle, institution_name').eq('id', 1).maybeSingle(),
+      supabaseAdmin
+        .from('platform_settings')
+        .select(
+          'academic_cycle, institution_name, placement_cell_email, max_offers_per_student, dream_tier_threshold_lpa, super_dream_threshold_lpa'
+        )
+        .eq('id', 1)
+        .maybeSingle(),
       getRegistrationConfig(),
     ]);
     return sendSuccess(res, {
@@ -1602,6 +1608,10 @@ settingsRouter.get(
       branding: structure.branding,
       academicCycle: platformRes.data?.academic_cycle ?? '2026-27',
       institutionName: platformRes.data?.institution_name ?? structure.branding.fullName,
+      placementCellEmail: platformRes.data?.placement_cell_email ?? 'placements@universalai.in',
+      maxOffersPerStudent: Number(platformRes.data?.max_offers_per_student ?? 2),
+      dreamTierThresholdLpa: Number(platformRes.data?.dream_tier_threshold_lpa ?? 12),
+      superDreamThresholdLpa: Number(platformRes.data?.super_dream_threshold_lpa ?? 18),
       registrationCodeRequired: Boolean(
         regConfig.enabled && (regConfig.keys.some((k) => k.active) || regConfig.secretCode.trim())
       ),
@@ -1920,6 +1930,11 @@ settingsRouter.put(
     if (!parsed.success) throw badRequest('Invalid branding payload');
 
     const saved = await setSystemSetting('branding', parsed.data, req.user!.userId);
+    await supabaseAdmin
+      .from('platform_settings')
+      .update({ institution_name: parsed.data.fullName, updated_by: req.user!.userId })
+      .eq('id', 1);
+    publishRealtimeEvent('settings_changed', { key: 'branding' });
     await recordAuditLog(req.user, 'BRANDING_UPDATED', 'system_settings:branding');
     return sendSuccess(res, saved, 'Portal branding updated');
   })
@@ -1948,6 +1963,7 @@ settingsRouter.post(
       await setSystemSetting('branding', defaults.branding, req.user!.userId);
     }
     const structure = await getSystemStructureConfig();
+    publishRealtimeEvent('settings_changed', { key: target });
     await recordAuditLog(req.user, 'STRUCTURE_RESET_DEFAULTS', `system_settings:${target}`);
     return sendSuccess(res, structure, 'Reset to defaults');
   })
@@ -2282,6 +2298,14 @@ settingsRouter.patch(
     if (!parsed.success) throw badRequest('Invalid settings payload');
 
     const p = parsed.data;
+    if (
+      p.dreamTierThresholdLpa !== undefined &&
+      p.superDreamThresholdLpa !== undefined &&
+      p.superDreamThresholdLpa < p.dreamTierThresholdLpa
+    ) {
+      throw badRequest('Super Dream threshold (LPA) must be greater than or equal to Dream threshold (LPA).');
+    }
+
     const patch: Record<string, unknown> = { updated_by: req.user!.userId };
     if (p.academicCycle !== undefined) patch.academic_cycle = p.academicCycle;
     if (p.institutionName !== undefined) patch.institution_name = p.institutionName;
@@ -2304,6 +2328,7 @@ settingsRouter.patch(
       .single();
 
     if (error || !data) throw badRequest(error?.message || 'Settings update failed');
+    publishRealtimeEvent('settings_changed', { key: 'platform_settings' });
     await recordAuditLog(req.user, 'PLATFORM_SETTINGS_UPDATED', 'platform_settings:1');
     return sendSuccess(res, mapPlatformSettings(data));
   })

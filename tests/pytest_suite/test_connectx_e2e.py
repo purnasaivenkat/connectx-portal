@@ -491,11 +491,23 @@ class TestLiveSupabaseEndToEndFlow:
             slot_pdf_res = requests.post(
                 f"{API}/applications/{app_data['id']}/resume",
                 headers=stu_hdr,
-                files={"resume": ("tailored_slot.pdf", MINIMAL_VALID_PDF, "application/pdf")},
+                files={"resume": ("random_name_cv.pdf", MINIMAL_VALID_PDF, "application/pdf")},
                 timeout=15,
             )
             assert slot_pdf_res.status_code == 200
             assert slot_pdf_res.json()["data"]["resumeSource"] == "slot_custom"
+
+            # 10b. Admin downloads all collected resumes as a clean renamed PDF-only ZIP
+            import io
+            import zipfile
+            zip_res = requests.get(f"{API}/drives/{drive_id}/resumes-zip", headers=admin_hdr, timeout=20)
+            assert zip_res.status_code == 200
+            assert "application/zip" in zip_res.headers.get("content-type", "")
+            with zipfile.ZipFile(io.BytesIO(zip_res.content)) as zf:
+                names = zf.namelist()
+                assert len(names) == 1
+                assert names[0].endswith(".pdf")
+                assert "random_name_cv" not in names[0]
 
             # 11. Admin shortlists & advances candidate through rounds -> Offer Released -> Student Accepts
             bulk_res = requests.patch(

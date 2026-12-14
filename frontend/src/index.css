@@ -66,6 +66,47 @@ select:not([multiple])::-ms-expand {
   display: none !important;
 }
 
+/* Subtle login & portal motion keyframes */
+@keyframes loginFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes orbFloatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -16px, 0) scale(1.06);
+  }
+}
+
+.animate-login-enter {
+  animation: loginFadeSlideUp 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-orb-slow {
+  animation: orbFloatSlow 11s ease-in-out infinite;
+}
+
+.animate-orb-delayed {
+  animation: orbFloatSlow 14s ease-in-out 2.5s infinite reverse;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-login-enter,
+  .animate-orb-slow,
+  .animate-orb-delayed {
+    animation: none !important;
+  }
+}
+
 /* Custom subtle scrollbars for tables and sidebars */
 ::-webkit-scrollbar {
   width: 6px;

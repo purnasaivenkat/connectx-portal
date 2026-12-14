@@ -1856,4 +1856,122 @@ describe('Recruitment Scores, Calendar Rescheduling & Executive Email HTML', () 
     expect(ivRes.body.data[0].venueOrLink).toBe('https://meet.google.com/abc-xyz');
     expect(ivRes.body.data[0].stages).toHaveLength(2);
   });
+
+  it('packages collected applicant resumes into a standardized PDF-only ZIP for a drive', async () => {
+    mockAuthUser('super_admin');
+
+    vi.spyOn(supabaseAdmin.storage, 'from').mockImplementation(
+      () =>
+        ({
+          download: vi.fn().mockImplementation(async (path: string) => ({
+            data: new Blob([Buffer.from(`%PDF-1.4 ${path}`)], { type: 'application/pdf' }),
+            error: null,
+          })),
+        }) as any
+    );
+
+    let appsDataset: any[] = [
+      {
+        id: 'app-1',
+        student_id: 'stu-1',
+        status: 'applied',
+        resume_version_url: 'u1/custom_slot.pdf',
+        students: {
+          id: 'stu-1',
+          roll_number: 'UAI2027CS001',
+          resume_storage_path: 'u1/default.pdf',
+          user_profiles: { full_name: 'Sujay Potnuru' },
+        },
+      },
+      {
+        id: 'app-2',
+        student_id: 'stu-2',
+        status: 'shortlisted',
+        resume_version_url: null,
+        students: {
+          id: 'stu-2',
+          roll_number: 'UAI2027CS002',
+          resume_storage_path: 'u2/default_resume.pdf',
+          user_profiles: { full_name: 'Aarav Sharma' },
+        },
+      },
+    ];
+
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: '11111111-1111-1111-1111-111111111111',
+                  email: 'super_admin@universalai.in',
+                  full_name: 'Test Admin',
+                  role: 'super_admin',
+                  avatar_initials: 'TA',
+                  is_active: true,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'placement_drives') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: '11111111-1111-1111-1111-111111111999',
+                  title: 'ML Engineer 2027',
+                  role_name: 'ML Engineer',
+                  companies: { name: 'Qualcomm' },
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'applications') {
+        return {
+          select: () => ({
+            eq: () => ({
+              neq: async () => ({ data: appsDataset, error: null }),
+            }),
+          }),
+        } as any;
+      }
+      return { insert: async () => ({ error: null }) } as any;
+    });
+
+    const app = createApp();
+
+    const zipRes = await request(app)
+      .get('/api/v1/drives/11111111-1111-1111-1111-111111111999/resumes-zip')
+      .set('Authorization', 'Bearer admin-jwt')
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(Buffer.from(c)));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+
+    expect(zipRes.status).toBe(200);
+    expect(zipRes.headers['content-type']).toContain('application/zip');
+
+    const { default: JSZip } = await import('jszip');
+    const archive = await JSZip.loadAsync(zipRes.body);
+    const files = Object.keys(archive.files).sort();
+    expect(files).toEqual(['UAI2027CS001_Sujay_Potnuru.pdf', 'UAI2027CS002_Aarav_Sharma.pdf']);
+
+    appsDataset = [];
+    const emptyRes = await request(app)
+      .get('/api/v1/drives/11111111-1111-1111-1111-111111111999/resumes-zip')
+      .set('Authorization', 'Bearer admin-jwt');
+    expect(emptyRes.status).toBe(400);
+    expect(emptyRes.body.code).toBe('NO_RESUMES_FOUND');
+  });
 });

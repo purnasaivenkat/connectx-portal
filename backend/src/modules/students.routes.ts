@@ -673,6 +673,7 @@ async function upsertDirectoryStudent(
     defaultDepartment: string;
     overrideBatch: boolean;
     actorId: string;
+    autoVerify?: boolean;
   }
 ): Promise<'created' | 'updated'> {
   const normalizedRoll = rowInput.rollNumber.trim().toUpperCase();
@@ -808,9 +809,9 @@ async function upsertDirectoryStudent(
     linkedin_url: rowInput.linkedinUrl ?? null,
     github_url: rowInput.githubUrl ?? null,
     custom_fields: mergedCustom,
-    verification_status: 'verified',
-    verified_by: options.actorId,
-    verified_at: new Date().toISOString(),
+    verification_status: options.autoVerify === false ? 'pending' : 'verified',
+    verified_by: options.autoVerify === false ? null : options.actorId,
+    verified_at: options.autoVerify === false ? null : new Date().toISOString(),
     placement_status: 'unplaced',
   });
 
@@ -838,7 +839,11 @@ studentsRouter.post(
       throw badRequest('Invalid bulk import payload (expected 1 to 5000 student rows)');
     }
 
-    const structure = await getSystemStructureConfig();
+    const [structure, policyRes] = await Promise.all([
+      getSystemStructureConfig(),
+      supabaseAdmin.from('platform_settings').select('auto_verify_cgpa_from_erp').eq('id', 1).maybeSingle(),
+    ]);
+    const autoVerifyImports = policyRes.data?.auto_verify_cgpa_from_erp !== false;
     const defaultBatch = normalizeBatchCohort(
       parsed.data.targetBatch,
       structure.batches,
@@ -911,6 +916,7 @@ studentsRouter.post(
             defaultDepartment,
             overrideBatch: parsed.data.overrideBatch,
             actorId: req.user!.userId,
+            autoVerify: autoVerifyImports,
           }
         );
         if (result === 'created') createdCount += 1;
@@ -955,7 +961,11 @@ studentsRouter.post(
       throw badRequest('Spreadsheet (.xlsx or .csv) file is required', 'FILE_REQUIRED');
     }
 
-    const structure = await getSystemStructureConfig();
+    const [structure, policyRes] = await Promise.all([
+      getSystemStructureConfig(),
+      supabaseAdmin.from('platform_settings').select('auto_verify_cgpa_from_erp').eq('id', 1).maybeSingle(),
+    ]);
+    const autoVerifyImports = policyRes.data?.auto_verify_cgpa_from_erp !== false;
     const rawTargetBatch = String(req.body.targetBatch ?? req.body.target_year ?? '').trim();
     const overrideBatch = String(req.body.overrideBatch ?? req.body.override_year ?? 'true') === 'true';
     const defaultDepartment =
@@ -1015,6 +1025,7 @@ studentsRouter.post(
           defaultDepartment,
           overrideBatch,
           actorId: req.user!.userId,
+          autoVerify: autoVerifyImports,
         });
         if (result === 'created') createdCount += 1;
         else updatedCount += 1;

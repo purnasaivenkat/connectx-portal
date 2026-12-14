@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  FileText,
   KeyRound,
   Plus,
   Search,
@@ -21,7 +22,17 @@ import { useAuth } from '@/context/AuthContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
 import { studentsService, type BulkImportSummary } from '@/services/api';
 import { exportToCsv, formatDate } from '@/utils/formatters';
-import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmModal,
+  EmptyState,
+  Modal,
+  PageHeader,
+  PdfPreviewModal,
+  isSafeHttpPdfUrl,
+} from '@/components/ui';
 
 export function StudentManagementPage() {
   const { can } = useAuth();
@@ -53,6 +64,7 @@ export function StudentManagementPage() {
   const [placementFilter, setPlacementFilter] = useState<PlacementStatus | 'ALL'>('ALL');
 
   const [selectedStudent, setSelectedStudent] = useState<StudentRecord | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{ title: string; fileName: string; url: string } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<StudentRecord | null>(null);
   const [excelModalOpen, setExcelModalOpen] = useState(false);
@@ -628,6 +640,7 @@ export function StudentManagementPage() {
                   <th className="px-4 py-3.5">Student</th>
                   <th className="px-4 py-3.5">Cohort / Dept</th>
                   <th className="px-4 py-3.5">Academics (CGPA · 10th · 12th)</th>
+                  <th className="px-4 py-3.5">Resume</th>
                   <th className="px-4 py-3.5">Verification</th>
                   <th className="px-4 py-3.5">Placement</th>
                   <th className="px-4 py-3.5 text-right">Actions</th>
@@ -659,6 +672,25 @@ export function StudentManagementPage() {
                         10th: <b className="text-slate-700">{student.tenthPercent}%</b> · 12th:{' '}
                         <b className="text-slate-700">{student.twelfthPercent}%</b>
                       </p>
+                    </td>
+                    <td className="px-4 py-3.5 text-xs">
+                      {isSafeHttpPdfUrl(student.resumeUrl) ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc({
+                              title: `${student.fullName} (${student.rollNumber}) — Default Resume`,
+                              fileName: `${student.rollNumber}_${student.fullName.replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`,
+                              url: student.resumeUrl!,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                        >
+                          <FileText className="h-3.5 w-3.5" /> View PDF
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">No PDF</span>
+                      )}
                     </td>
                     <td className="px-4 py-3.5">
                       {student.verificationStatus === 'verified' ? (
@@ -864,15 +896,20 @@ export function StudentManagementPage() {
                   <p className="text-xs font-semibold text-uai-navy">Default PDF Resume</p>
                   <p className="text-xs text-slate-500">Updated {formatDate(selectedStudent.updatedAt)}</p>
                 </div>
-                {selectedStudent.resumeUrl && selectedStudent.resumeUrl.startsWith('http') ? (
-                  <a
-                    href={selectedStudent.resumeUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-uai-royal hover:underline"
+                {isSafeHttpPdfUrl(selectedStudent.resumeUrl) ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewDoc({
+                        title: `${selectedStudent.fullName} — Default Profile Resume`,
+                        fileName: `${selectedStudent.rollNumber}_${selectedStudent.fullName.replace(/[^a-zA-Z0-9._-]+/g, '_')}.pdf`,
+                        url: selectedStudent.resumeUrl!,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-uai-royal hover:bg-blue-100 cursor-pointer"
                   >
-                    Open PDF Resume <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
+                    <FileText className="h-3.5 w-3.5" /> View Default PDF Resume
+                  </button>
                 ) : (
                   <span className="text-xs text-slate-500">No PDF uploaded yet</span>
                 )}
@@ -880,30 +917,40 @@ export function StudentManagementPage() {
               <div className="grid grid-cols-1 gap-2 border-t border-slate-100 pt-2 sm:grid-cols-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-slate-600">10th Certificate PDF:</span>
-                  {selectedStudent.tenthCertificateUrl && selectedStudent.tenthCertificateUrl.startsWith('http') ? (
-                    <a
-                      href={selectedStudent.tenthCertificateUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-uai-royal hover:underline"
+                  {isSafeHttpPdfUrl(selectedStudent.tenthCertificateUrl) ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewDoc({
+                          title: `${selectedStudent.fullName} — 10th Certificate`,
+                          fileName: `${selectedStudent.rollNumber}_10th_certificate.pdf`,
+                          url: selectedStudent.tenthCertificateUrl!,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 font-semibold text-uai-royal hover:underline cursor-pointer"
                     >
                       View PDF <ExternalLink className="h-3 w-3" />
-                    </a>
+                    </button>
                   ) : (
                     <span className="text-slate-400">Not uploaded</span>
                   )}
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-slate-600">12th Certificate PDF:</span>
-                  {selectedStudent.twelfthCertificateUrl && selectedStudent.twelfthCertificateUrl.startsWith('http') ? (
-                    <a
-                      href={selectedStudent.twelfthCertificateUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-uai-royal hover:underline"
+                  {isSafeHttpPdfUrl(selectedStudent.twelfthCertificateUrl) ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewDoc({
+                          title: `${selectedStudent.fullName} — 12th Certificate`,
+                          fileName: `${selectedStudent.rollNumber}_12th_certificate.pdf`,
+                          url: selectedStudent.twelfthCertificateUrl!,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 font-semibold text-uai-royal hover:underline cursor-pointer"
                     >
                       View PDF <ExternalLink className="h-3 w-3" />
-                    </a>
+                    </button>
                   ) : (
                     <span className="text-slate-400">Not uploaded</span>
                   )}
@@ -1484,6 +1531,14 @@ export function StudentManagementPage() {
         title="Remove Student"
         message={`Remove student ${deleteTarget?.rollNumber ?? ''} (${deleteTarget?.fullName ?? ''}) from the placement directory?`}
         confirmLabel="Remove Student"
+      />
+
+      <PdfPreviewModal
+        open={Boolean(previewDoc)}
+        onClose={() => setPreviewDoc(null)}
+        title={previewDoc?.title || 'Student Document PDF'}
+        fileName={previewDoc?.fileName || 'student_document.pdf'}
+        url={previewDoc?.url}
       />
     </div>
   );

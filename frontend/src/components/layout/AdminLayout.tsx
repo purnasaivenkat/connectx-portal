@@ -99,9 +99,18 @@ export function AdminLayout() {
 
   const renderSidebarContent = (isMobile = false) => (
     <div className="flex h-full flex-col bg-uai-navy text-white">
-      {/* University Brand Header */}
+      {/* University Brand Header — clicking opens Profile */}
       <div className="flex h-16 items-center justify-between border-b border-white/12 px-4">
-        <div className="flex items-center gap-2.5 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => {
+            navigate('/settings?tab=profile');
+            setMobileOpen(false);
+          }}
+          className="flex items-center gap-2.5 overflow-hidden rounded-lg py-1 pr-2 text-left transition hover:bg-white/10 cursor-pointer"
+          title="Open profile"
+          aria-label="Open profile"
+        >
           <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-0.5 shadow-xs ring-1 ring-white/25">
             <img
               src={branding.logoUrl || '/connectx-logo.jpeg'}
@@ -122,7 +131,7 @@ export function AdminLayout() {
               </p>
             </div>
           )}
-        </div>
+        </button>
         {isMobile ? (
           <button
             type="button"
@@ -249,8 +258,8 @@ export function AdminLayout() {
       {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="hidden h-7 items-center justify-between bg-[#07142B] px-6 text-[11px] font-medium text-blue-100 sm:flex">
-          <span>Universal AI University • Training &amp; Placement Cell</span>
-          <span className="text-blue-200">ConnectX Placement Portal</span>
+          <span>{branding.fullName || 'Universal AI University'} • Training &amp; Placement Cell</span>
+          <span className="text-blue-200">{branding.subtitle || 'ConnectX Placement Portal'}</span>
         </div>
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6">
           <div className="flex items-center gap-3">
@@ -341,34 +350,42 @@ export function AdminLayout() {
               </div>
             )}
 
-            {/* User Pill */}
+            {/* User Pill — clicking opens Admin Profile in Settings */}
             {user && (
-              <div className="flex items-center gap-2.5 border-l border-uai-border pl-3">
-                {user.profilePicUrl ? (
-                  <img
-                    src={user.profilePicUrl}
-                    alt={user.fullName}
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).style.display = 'none';
-                    }}
-                    className="h-8 w-8 rounded-full object-cover ring-2 ring-uai-royal/40"
-                  />
-                ) : (
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-uai-navy text-xs font-bold text-white ring-2 ring-uai-royal/40">
-                    {user.avatarInitials}
+              <div className="flex items-center gap-1.5 border-l border-uai-border pl-3">
+                <button
+                  type="button"
+                  onClick={() => navigate('/settings?tab=profile')}
+                  className="flex items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition hover:bg-slate-100 cursor-pointer"
+                  title="Open my profile"
+                  aria-label="Open profile"
+                >
+                  {user.profilePicUrl ? (
+                    <img
+                      src={user.profilePicUrl}
+                      alt={user.fullName}
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display = 'none';
+                      }}
+                      className="h-8 w-8 rounded-full object-cover ring-2 ring-uai-royal/40"
+                    />
+                  ) : (
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-uai-navy text-xs font-bold text-white ring-2 ring-uai-royal/40">
+                      {user.avatarInitials}
+                    </div>
+                  )}
+                  <div className="hidden text-left sm:block">
+                    <p className="text-xs font-semibold text-uai-navy leading-tight">
+                      {user.prefix ? `${user.prefix} ` : ''}
+                      {user.fullName}
+                    </p>
+                    <p className="text-[11px] text-slate-500 leading-tight">{getRoleLabel(user.role)}</p>
                   </div>
-                )}
-                <div className="hidden text-left sm:block">
-                  <p className="text-xs font-semibold text-uai-navy leading-tight">
-                    {user.prefix ? `${user.prefix} ` : ''}
-                    {user.fullName}
-                  </p>
-                  <p className="text-[11px] text-slate-500 leading-tight">{getRoleLabel(user.role)}</p>
-                </div>
+                </button>
                 <button
                   type="button"
                   onClick={() => void logout()}
-                  className="ml-1 rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                  className="ml-0.5 rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                   title="Sign out"
                   aria-label="Sign out"
                 >

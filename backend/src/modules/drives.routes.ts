@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import JSZip from 'jszip';
 import { z } from 'zod';
 import { supabaseAdmin } from '../config/supabase.js';
 import { recordAuditLog, requireAuth, requirePermission } from '../middleware/auth.middleware.js';
@@ -933,5 +934,116 @@ drivesRouter.get(
       ),
       events: (events ?? []).map((e) => mapCalendarEvent(e, drive.companyName)),
     });
+  })
+);
+
+function sanitizeZipPart(raw: string, fallback = 'student'): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+}
+
+drivesRouter.get(
+  '/:id/resumes-zip',
+  requireAuth,
+  requirePermission('applications:read'),
+  validateUuidParam('id'),
+  asyncHandler(async (req, res) => {
+    const driveId = String(req.params.id);
+    const { data: driveRow, error: driveErr } = await supabaseAdmin
+      .from('placement_drives')
+      .select('id, title, role_name, companies(name)')
+      .eq('id', driveId)
+      .maybeSingle();
+
+    if (driveErr || !driveRow) {
+      throw notFound('Placement drive slot not found');
+    }
+
+    const { data: apps, error: appsErr } = await supabaseAdmin
+      .from('applications')
+      .select(
+        'id, student_id, status, resume_version_url, students(id, roll_number, resume_storage_path, user_profiles!students_user_id_fkey(full_name))'
+      )
+      .eq('drive_id', driveId)
+      .neq('status', 'withdrawn');
+
+    if (appsErr) throw badRequest(appsErr.message);
+
+    const zip = new JSZip();
+    const usedNames = new Map<string, number>();
+    let addedCount = 0;
+
+    for (const app of apps ?? []) {
+      const stu: any = Array.isArray((app as any).students)
+        ? (app as any).students[0]
+        : (app as any).students;
+      const profile: any = stu?.user_profiles;
+      const rawPath = (app as any).resume_version_url || stu?.resume_storage_path;
+      if (!rawPath || typeof rawPath !== 'string') continue;
+
+      let fileBuffer: Buffer | null = null;
+      if (/^https?:\/\//i.test(rawPath)) {
+        try {
+          const resp = await fetch(rawPath);
+          if (resp.ok) {
+            fileBuffer = Buffer.from(await resp.arrayBuffer());
+          }
+        } catch {
+          fileBuffer = null;
+        }
+      } else {
+        const { data: blob, error: dlErr } = await supabaseAdmin.storage
+          .from('student-resumes')
+          .download(rawPath);
+        if (!dlErr && blob) {
+          fileBuffer = Buffer.from(await blob.arrayBuffer());
+        }
+      }
+
+      if (!fileBuffer || fileBuffer.length === 0) continue;
+
+      const rollPart = sanitizeZipPart(String(stu?.roll_number ?? ''), 'STUDENT');
+      const namePart = sanitizeZipPart(String(profile?.full_name ?? ''), 'Candidate');
+      const baseName = `${rollPart}_${namePart}`;
+      const seenCount = usedNames.get(baseName) ?? 0;
+      usedNames.set(baseName, seenCount + 1);
+      const finalFileName = seenCount === 0 ? `${baseName}.pdf` : `${baseName}_${seenCount + 1}.pdf`;
+
+      zip.file(finalFileName, fileBuffer);
+      addedCount += 1;
+    }
+
+    if (addedCount === 0) {
+      throw badRequest(
+        'No uploaded PDF resumes were found for applicants in this placement slot yet.',
+        'NO_RESUMES_FOUND'
+      );
+    }
+
+    const zipBuffer = await zip.generateAsync({
+      type: 'nodebuffer',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 },
+    });
+
+    const compObj: any = Array.isArray((driveRow as any).companies)
+      ? (driveRow as any).companies[0]
+      : (driveRow as any).companies;
+    const zipBaseName = sanitizeZipPart(
+      `${compObj?.name ?? 'Company'}_${(driveRow as any).title ?? 'Slot'}_resumes`,
+      'slot_resumes'
+    );
+
+    await recordAuditLog(req.user, 'DRIVE_RESUMES_ZIP_DOWNLOADED', `drive:${driveId}`, {
+      driveTitle: (driveRow as any).title,
+      resumesCount: addedCount,
+    });
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${zipBaseName}.zip"`);
+    return res.send(zipBuffer);
   })
 );

@@ -9,7 +9,7 @@ import type {
 } from '@/types';
 import { generateId, mockStore, simulateLatency } from '@/mocks/store';
 import { normalizeStages } from '@/utils/recruitmentStages';
-import { API_CONFIG, apiRequest } from './apiClient';
+import { API_CONFIG, apiRequest, getStoredSession, tryRefreshSession } from './apiClient';
 
 export const companiesService = {
   async list(search = '', tier: CompanyTier | 'ALL' = 'ALL'): Promise<Company[]> {
@@ -291,5 +291,36 @@ export const drivesService = {
       });
     }
     return simulateLatency({ eligible: true, reasons: [] });
+  },
+
+  async downloadResumesZip(id: string, suggestedFileName?: string): Promise<void> {
+    let session = getStoredSession();
+    let res = await fetch(`${API_CONFIG.baseUrl}/drives/${id}/resumes-zip`, {
+      headers: session?.accessToken ? { Authorization: `Bearer ${session.accessToken}` } : {},
+    });
+    if (res.status === 401) {
+      session = await tryRefreshSession();
+      if (session?.accessToken) {
+        res = await fetch(`${API_CONFIG.baseUrl}/drives/${id}/resumes-zip`, {
+          headers: { Authorization: `Bearer ${session.accessToken}` },
+        });
+      }
+    }
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => null);
+      throw new Error(errJson?.message || `Failed to download resumes ZIP (${res.status})`);
+    }
+    const disposition = res.headers.get('content-disposition') ?? '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    const fileName = match?.[1] || suggestedFileName || 'slot_resumes.zip';
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName.endsWith('.zip') ? fileName : `${fileName}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   },
 };

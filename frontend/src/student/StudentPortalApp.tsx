@@ -114,7 +114,7 @@ function useStudentWorkspace() {
 
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/opportunities', label: 'Opportunities & Hub', icon: BriefcaseBusiness },
+  { to: '/opportunities', label: 'Opportunities', icon: BriefcaseBusiness },
   { to: '/interviews', label: 'Interviews', icon: Users },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/eligibility', label: 'Eligibility Checker', icon: ShieldCheck },
@@ -126,12 +126,12 @@ function Shell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { branding } = useSystemConfig();
+  const { branding, placementCellEmail } = useSystemConfig();
   const { profile, notifications } = useStudentWorkspace();
   const { unreadCount: sessionUnreadCount } = useNotificationCenter();
   const current =
     location.pathname === '/opportunities'
-      ? 'Internships, Hackathons & Achievements'
+      ? 'Opportunities Hub'
       : location.pathname === '/notifications'
       ? 'Notifications'
       : nav.find((x) => x.to === location.pathname)?.label || 'Profile & Resume';
@@ -161,6 +161,9 @@ function Shell({ children }: { children: ReactNode }) {
             <img
               src={branding.logoUrl || '/connectx-logo.jpeg'}
               alt={branding.shortName || 'ConnectX'}
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = '/connectx-logo.jpeg';
+              }}
               style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 10 }}
             />
           </div>
@@ -178,13 +181,19 @@ function Shell({ children }: { children: ReactNode }) {
           </button>
         </div>
 
-        <div className="student-chip">
+        <NavLink
+          to="/profile"
+          onClick={() => setOpen(false)}
+          className={({ isActive }) => `student-chip ${isActive ? 'active' : ''}`}
+          title="Open your profile & resume"
+          aria-label="Open profile"
+        >
           <div className="avatar">{initials}</div>
           <div>
             <b>{displayName}</b>
             <small>{branchText}</small>
           </div>
-        </div>
+        </NavLink>
 
         <div className="nav-label">PLACEMENT CENTER</div>
         <nav>
@@ -202,25 +211,15 @@ function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
 
-        <div className="nav-label">YOUR ACCOUNT</div>
-        <NavLink
-          onClick={() => setOpen(false)}
-          to="/profile"
-          className={({ isActive }) => (isActive ? 'active' : '')}
-        >
-          <UserRound size={18} />
-          <span>Profile &amp; resume</span>
-        </NavLink>
-
         <div className="sidebar-footer">
           <div className="help-card">
             <CircleHelp size={18} />
             <div>
               <b>Placement Cell</b>
-              <small>placements@universalai.in</small>
+              <small>{placementCellEmail || 'placements@universalai.in'}</small>
             </div>
           </div>
-          <small>ConnectX Portal • Live</small>
+          <small>{branding.shortName || 'ConnectX'} Portal • Live</small>
         </div>
       </aside>
 
@@ -250,7 +249,7 @@ function Shell({ children }: { children: ReactNode }) {
               </button>
             )}
             <div style={{ minWidth: 0, flex: 1 }}>
-              <span className="eyebrow">Universal AI University</span>
+              <span className="eyebrow">{branding.fullName || 'Universal AI University'}</span>
               <b className="crumb">/ {current}</b>
             </div>
           </div>
@@ -818,17 +817,23 @@ function Dashboard() {
   );
 }
 
+type OpportunitiesHubTab = 'hackathons' | 'internships' | 'opportunities' | 'achievements' | 'applied';
+
+function parseHubTab(raw: string | null): OpportunitiesHubTab {
+  if (raw === 'hackathons' || raw === 'internships' || raw === 'achievements' || raw === 'applied') {
+    return raw;
+  }
+  return 'opportunities';
+}
+
 function Opportunities() {
   const { opportunities, applications, pipeline, hackathons, achievements, reload } = useStudentWorkspace();
+  const { maxOffersPerStudent } = useSystemConfig();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialSwitch = searchParams.get('tab');
   const [query, setQuery] = useState('');
-  const [type, setType] = useState('Internships');
+  const [slotFilter, setSlotFilter] = useState<'all' | 'placements' | 'internships' | 'applied'>('all');
   const [achCategory, setAchCategory] = useState('All');
-  const [tab, setTab] = useState<'browse' | 'mine'>('browse');
-  const [catalogSwitch, setCatalogSwitch] = useState<'internships' | 'hackathons' | 'achievements'>(
-    initialSwitch === 'hackathons' || initialSwitch === 'achievements' ? initialSwitch : 'internships'
-  );
+  const [hubTab, setHubTab] = useState<OpportunitiesHubTab>(() => parseHubTab(searchParams.get('tab')));
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [feedbackIsError, setFeedbackIsError] = useState(false);
@@ -853,31 +858,74 @@ function Opportunities() {
   >(null);
 
   useEffect(() => {
-    const t = searchParams.get('tab');
-    if (t === 'hackathons' || t === 'achievements' || t === 'internships') {
-      setCatalogSwitch(t);
-    }
+    setHubTab(parseHubTab(searchParams.get('tab')));
   }, [searchParams]);
 
-  const switchSection = (next: 'internships' | 'hackathons' | 'achievements') => {
-    setCatalogSwitch(next);
-    setSearchParams({ tab: next }, { replace: true });
+  const switchSection = (next: OpportunitiesHubTab) => {
+    setHubTab(next);
+    setSearchParams(next === 'opportunities' ? {} : { tab: next }, { replace: true });
   };
 
-  const internshipOpportunities = opportunities.filter(
-    (o) => o.type === 'Internship' || o.type === 'PPO + Intern'
+  const activeApplications = useMemo(
+    () => applications.filter((a) => a.status !== 'withdrawn'),
+    [applications]
+  );
+  const appliedDriveIds = useMemo(
+    () => new Set(activeApplications.map((a) => a.driveId)),
+    [activeApplications]
+  );
+  const acceptedOffersCount = useMemo(
+    () => pipeline.filter((p) => ['selected', 'offer_accepted'].includes(p.overallStatus)).length,
+    [pipeline]
   );
 
-  const filteredOpportunities = opportunities.filter((o) => {
-    const matchSearch = (o.role + o.company + o.title).toLowerCase().includes(query.toLowerCase());
-    if (!matchSearch) return false;
-    if (type === 'Internships') return o.type === 'Internship' || o.type === 'PPO + Intern';
-    if (type === 'Full-time') return o.type === 'Full-time';
-    return true;
-  });
+  const internshipOpportunities = useMemo(
+    () => opportunities.filter((o) => o.type === 'Internship' || o.type === 'PPO + Intern'),
+    [opportunities]
+  );
+  const fullTimeOpportunities = useMemo(
+    () => opportunities.filter((o) => o.type === 'Full-time'),
+    [opportunities]
+  );
 
-  const filteredHackathons = hackathons.filter((h) =>
-    (h.title + h.org + h.tags.join(' ') + h.description).toLowerCase().includes(query.toLowerCase())
+  const filteredOpportunities = useMemo(
+    () =>
+      opportunities.filter((o) => {
+        const matchSearch = (o.role + o.company + o.title + o.location)
+          .toLowerCase()
+          .includes(query.toLowerCase());
+        if (!matchSearch) return false;
+        if (hubTab === 'internships') {
+          return o.type === 'Internship' || o.type === 'PPO + Intern';
+        }
+        if (slotFilter === 'internships') {
+          return o.type === 'Internship' || o.type === 'PPO + Intern';
+        }
+        if (slotFilter === 'placements') {
+          return o.type === 'Full-time';
+        }
+        if (slotFilter === 'applied') {
+          return appliedDriveIds.has(o.id);
+        }
+        return true;
+      }),
+    [opportunities, query, hubTab, slotFilter, appliedDriveIds]
+  );
+
+  const filteredHackathons = useMemo(
+    () =>
+      hackathons.filter((h) =>
+        (h.title + h.org + h.tags.join(' ') + h.description).toLowerCase().includes(query.toLowerCase())
+      ),
+    [hackathons, query]
+  );
+
+  const filteredApplications = useMemo(
+    () =>
+      applications.filter((a) =>
+        (a.companyName + a.driveTitle + a.currentRound + a.status).toLowerCase().includes(query.toLowerCase())
+      ),
+    [applications, query]
   );
 
   const achievementCategories = ['All', ...Array.from(new Set(achievements.map((a) => a.category).filter(Boolean)))];
@@ -922,31 +970,266 @@ function Opportunities() {
     }
   };
 
+  const showMyApplicationsList =
+    hubTab === 'applied' || (hubTab === 'opportunities' && slotFilter === 'applied');
+
+  const renderApplicationsList = () => (
+    <div className="list-stack hub-view-panel" key="applications-list">
+      {filteredApplications.length === 0 ? (
+        <Empty
+          title="No applications yet"
+          text="Apply to an open placement or internship slot in Opportunities to start tracking your rounds and resume submissions."
+        />
+      ) : (
+        filteredApplications.map((app) => {
+          const pipe = pipeline.find((p) => p.applicationId === app.id);
+          const canWithdraw = ['applied', 'eligible', 'ineligible'].includes(app.status);
+          const canRespondOffer = pipe?.overallStatus === 'offer_released';
+          return (
+            <div className="card hub-card-animate" key={app.id} style={{ padding: 18 }}>
+              <div className="op-title">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <CompanyLogoBadge name={app.companyName} logoUrl={app.companyLogoUrl} />
+                  <div>
+                    <b>
+                      {app.companyName} — {app.driveTitle}
+                    </b>
+                    <small>
+                      Applied {new Date(app.appliedAt).toLocaleDateString('en-IN')} • Current Round:{' '}
+                      <b>{pipe?.currentStageName || app.currentRound}</b>
+                    </small>
+                  </div>
+                </div>
+                <span className="tag green">{(pipe?.stageStatus || app.status).replace(/_/g, ' ')}</span>
+              </div>
+              {app.eligibilityFailReason && (
+                <p style={{ color: '#1E3A8A', fontSize: 13, marginTop: 6 }}>
+                  Eligibility note: {app.eligibilityFailReason}
+                </p>
+              )}
+              {pipe?.stageHistory && pipe.stageHistory.length > 0 && (() => {
+                const seen = new Set<string>();
+                const uniqueChips = pipe.stageHistory.filter((h) => {
+                  const sig = `${h.stageName}|${h.status}|${h.score ?? ''}`;
+                  if (seen.has(sig)) return false;
+                  seen.add(sig);
+                  return true;
+                });
+                return (
+                  <div className="tag-row" style={{ marginTop: 10 }}>
+                    {uniqueChips.map((h) => (
+                      <span className="tag" key={h.historyId}>
+                        {h.stageName}: {h.status.replace(/_/g, ' ')}
+                        {h.score !== undefined ? ` (${h.score}/100)` : ''}
+                      </span>
+                    ))}
+                  </div>
+                );
+              })()}
+              <div className="op-footer" style={{ marginTop: 12, flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+                  <small>
+                    {pipe?.offerCtcLpa ? `Offer CTC: ${pipe.offerCtcLpa} LPA` : `CGPA submitted: ${app.studentCgpa}`}
+                  </small>
+                  {isSafeHttpPdfUrl(app.resumeVersionUrl) ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewPdf({
+                            title: `${app.companyName} — Resume`,
+                            fileName:
+                              app.resumeSource === 'slot_custom'
+                                ? `${app.companyName}_custom_resume.pdf`
+                                : 'default_profile_resume.pdf',
+                            url: app.resumeVersionUrl!,
+                          })
+                        }
+                        className="text-link"
+                        style={{
+                          fontSize: 12,
+                          background: 'none',
+                          border: 0,
+                          padding: 0,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        <Eye size={13} />
+                        {app.resumeSource === 'slot_custom'
+                          ? 'Preview Uploaded Resume'
+                          : 'Preview Default Resume'}
+                      </button>
+                      <a
+                        href={withoutPdfSidebarUrl(app.resumeVersionUrl!)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-link"
+                        style={{ fontSize: 11.5 }}
+                      >
+                        Open Tab
+                      </a>
+                    </div>
+                  ) : (
+                    <small style={{ color: '#475569' }}>No PDF linked yet</small>
+                  )}
+                  {app.status !== 'withdrawn' && (
+                    <label className="upload-link" style={{ fontSize: 11, padding: '4px 9px' }}>
+                      {busyId === `res-${app.id}` ? 'Uploading...' : 'Upload Resume'}
+                      <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+                            setFeedbackIsError(true);
+                            setFeedback('Only PDF (.pdf) resumes are allowed.');
+                            return;
+                          }
+                          if (file.size > 10 * 1024 * 1024) {
+                            setFeedbackIsError(true);
+                            setFeedback('Resume PDF exceeds the 10 MB size limit.');
+                            return;
+                          }
+                          setBusyId(`res-${app.id}`);
+                          setFeedbackIsError(false);
+                          void uploadSlotApplicationResume(app.id, file)
+                            .then(() => {
+                              setFeedback('Resume PDF updated for this application.');
+                              return reload();
+                            })
+                            .catch((err) => {
+                              setFeedbackIsError(true);
+                              setFeedback(err instanceof Error ? err.message : 'Failed to upload resume PDF');
+                            })
+                            .finally(() => setBusyId(null));
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {canWithdraw && (
+                    <StudentButton
+                      variant="outline"
+                      disabled={busyId === app.id}
+                      onClick={() =>
+                        setConfirmAction({ kind: 'withdraw', id: app.id, company: app.companyName })
+                      }
+                    >
+                      Withdraw
+                    </StudentButton>
+                  )}
+                  {canRespondOffer && pipe && (
+                    <>
+                      <StudentButton
+                        disabled={busyId === pipe.id}
+                        onClick={() => void handleOfferResponse(pipe.id, 'offer_accepted')}
+                      >
+                        Accept Offer
+                      </StudentButton>
+                      <StudentButton
+                        variant="outline"
+                        disabled={busyId === pipe.id}
+                        onClick={() =>
+                          setConfirmAction({ kind: 'decline', id: pipe.id, company: app.companyName })
+                        }
+                      >
+                        Decline
+                      </StudentButton>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+
   return (
     <>
-      <PageHeader
-        kicker="PLACEMENT CENTER"
-        title="Opportunities & Hub"
-        description=""
-        action={
-          <div className="segmented">
-            <button
-              type="button"
-              className={tab === 'browse' ? 'selected' : ''}
-              onClick={() => setTab('browse')}
-            >
-              Opportunities Feed ({opportunities.length + hackathons.length + achievements.length})
-            </button>
-            <button
-              type="button"
-              className={tab === 'mine' ? 'selected' : ''}
-              onClick={() => setTab('mine')}
-            >
-              My Applications ({applications.length})
-            </button>
-          </div>
-        }
-      />
+      <section className="hub-hero-banner" aria-label="Opportunities Hub Header">
+        <span className="hub-hero-kicker">CAMPUS PLACEMENT &amp; GROWTH HUB</span>
+        <h1 className="hub-hero-title">
+          Hackathons, Opportunities, Achievements &amp; Internships
+        </h1>
+        <p className="hub-hero-subtitle">
+          Explore live placements and internships, join hackathons, celebrate campus milestones, and track what you have applied for.
+          {` Offer Policy Cap: ${acceptedOffersCount}/${maxOffersPerStudent} offer${maxOffersPerStudent === 1 ? '' : 's'} held.`}
+        </p>
+
+        <div
+          className="hub-center-tabs"
+          role="tablist"
+          aria-label="Switch between Hackathons, Internships, Opportunities, Achievements, and Applied drives"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={hubTab === 'hackathons'}
+            className={`hub-tab-btn ${hubTab === 'hackathons' ? 'active' : ''}`}
+            onClick={() => switchSection('hackathons')}
+          >
+            <Zap size={15} />
+            <span>Hackathons</span>
+            <em className="hub-tab-count">{hackathons.length}</em>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={hubTab === 'internships'}
+            className={`hub-tab-btn ${hubTab === 'internships' ? 'active' : ''}`}
+            onClick={() => switchSection('internships')}
+          >
+            <BriefcaseBusiness size={15} />
+            <span>Internships</span>
+            <em className="hub-tab-count">{internshipOpportunities.length}</em>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={hubTab === 'opportunities'}
+            className={`hub-tab-btn hub-tab-center ${hubTab === 'opportunities' ? 'active' : ''}`}
+            onClick={() => switchSection('opportunities')}
+          >
+            <Sparkles size={15} />
+            <span>Opportunities</span>
+            <em className="hub-tab-count">{opportunities.length}</em>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={hubTab === 'achievements'}
+            className={`hub-tab-btn ${hubTab === 'achievements' ? 'active' : ''}`}
+            onClick={() => switchSection('achievements')}
+          >
+            <Award size={15} />
+            <span>Achievements</span>
+            <em className="hub-tab-count">{achievements.length}</em>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={hubTab === 'applied'}
+            className={`hub-tab-btn ${hubTab === 'applied' ? 'active' : ''}`}
+            onClick={() => switchSection('applied')}
+          >
+            <CheckCircle2 size={15} />
+            <span>My Applications</span>
+            <em className="hub-tab-count">{applications.length}</em>
+          </button>
+        </div>
+      </section>
 
       {feedback && (
         <div
@@ -957,275 +1240,115 @@ function Opportunities() {
         </div>
       )}
 
-      {tab === 'browse' ? (
-        <>
-          <div
-            className="card"
-            style={{
-              padding: '10px 14px',
-              marginBottom: 14,
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-            }}
-          >
-            <div className="segmented" role="group" aria-label="Switch between Internships, Hackathons, and Achievements">
-              <button
-                type="button"
-                className={catalogSwitch === 'internships' ? 'selected' : ''}
-                onClick={() => switchSection('internships')}
-              >
-                Internship Opportunities ({internshipOpportunities.length})
-              </button>
-              <button
-                type="button"
-                className={catalogSwitch === 'hackathons' ? 'selected' : ''}
-                onClick={() => switchSection('hackathons')}
-              >
-                Hackathons ({hackathons.length})
-              </button>
-              <button
-                type="button"
-                className={catalogSwitch === 'achievements' ? 'selected' : ''}
-                onClick={() => switchSection('achievements')}
-              >
-                Achievements ({achievements.length})
-              </button>
-            </div>
-            <span style={{ fontSize: 12, color: '#64748B' }}>
-              {catalogSwitch === 'internships'
-                ? 'Active internship & placement slots'
-                : catalogSwitch === 'hackathons'
-                ? 'Active sprints (auto-close on end date)'
-                : 'Permanent campus & student achievements'}
+      {hubTab === 'opportunities' && (
+        <div className="hub-substrip">
+          <div className="segmented" role="group" aria-label="Filter Opportunities view">
+            <button
+              type="button"
+              className={slotFilter === 'all' ? 'selected' : ''}
+              onClick={() => setSlotFilter('all')}
+            >
+              All Slots ({opportunities.length})
+            </button>
+            <button
+              type="button"
+              className={slotFilter === 'placements' ? 'selected' : ''}
+              onClick={() => setSlotFilter('placements')}
+            >
+              Placements ({fullTimeOpportunities.length})
+            </button>
+            <button
+              type="button"
+              className={slotFilter === 'internships' ? 'selected' : ''}
+              onClick={() => setSlotFilter('internships')}
+            >
+              Internships &amp; PPO ({internshipOpportunities.length})
+            </button>
+            <button
+              type="button"
+              className={slotFilter === 'applied' ? 'selected' : ''}
+              onClick={() => setSlotFilter('applied')}
+            >
+              Applied by Me ({applications.length})
+            </button>
+          </div>
+          <span className="hub-substrip-note">
+            Default view combines Placements, Internships &amp; your Applied drives in one place
+          </span>
+        </div>
+      )}
+
+      {hubTab !== 'achievements' && (
+        <div className="filterbar">
+          <div className="searchbox" style={{ maxWidth: '100%' }}>
+            <Search size={18} />
+            <input
+              placeholder={
+                hubTab === 'hackathons'
+                  ? 'Search hackathons, organizers, or tracks'
+                  : hubTab === 'internships'
+                  ? 'Search internship roles, companies, or locations'
+                  : showMyApplicationsList
+                  ? 'Search your applied companies, rounds, or status'
+                  : 'Search placement roles, internships, or companies'
+              }
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+        </div>
+      )}
+
+      {hubTab === 'achievements' && achievements.length > 0 && (
+        <div className="filterbar" style={{ justifyContent: 'center' }}>
+          <div className="searchbox" style={{ maxWidth: 400 }}>
+            <Search size={18} />
+            <input
+              placeholder="Search achievements by student, title, or batch"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <select value={achCategory} onChange={(e) => setAchCategory(e.target.value)}>
+            {achievementCategories.map((cat) => (
+              <option key={cat}>{cat}</option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {hubTab === 'hackathons' ? (
+        <div className="hub-view-panel" key="view-hackathons">
+          <div className="results-line">
+            <span>{filteredHackathons.length} active hackathons</span>
+          </div>
+          <HackathonCardsGrid list={filteredHackathons} />
+        </div>
+      ) : hubTab === 'achievements' ? (
+        <div className="hub-view-panel" key="view-achievements">
+          <AchievementsCarousel list={filteredAchievements} />
+        </div>
+      ) : showMyApplicationsList ? (
+        renderApplicationsList()
+      ) : (
+        <div className="hub-view-panel" key={`view-${hubTab}-${slotFilter}`}>
+          <div className="results-line">
+            <span>
+              {filteredOpportunities.length}{' '}
+              {hubTab === 'internships' ? 'matching internship & PPO slots' : 'matching placement & internship slots'}
             </span>
           </div>
-
-          <div className="filterbar">
-            <div className="searchbox">
-              <Search size={18} />
-              <input
-                placeholder={
-                  catalogSwitch === 'hackathons'
-                    ? 'Search hackathons, organizers, or tracks'
-                    : catalogSwitch === 'achievements'
-                    ? 'Search achievements by student, title, or batch'
-                    : 'Search roles, companies, or slots'
-                }
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
+          <div className="list-stack">
+            {filteredOpportunities.map((o) => (
+              <OpportunityCard key={o.id} opportunity={o} />
+            ))}
+            {!filteredOpportunities.length && (
+              <Empty
+                title="No matching slots"
+                text="Try switching filters or exploring Hackathons and Achievements above."
               />
-            </div>
-            {catalogSwitch === 'internships' && (
-              <select value={type} onChange={(e) => setType(e.target.value)}>
-                <option value="Internships">Internships &amp; PPO</option>
-                <option value="All">All Slots (incl. Full-Time)</option>
-                <option value="Full-time">Full-time Only</option>
-              </select>
-            )}
-            {catalogSwitch === 'achievements' && (
-              <select value={achCategory} onChange={(e) => setAchCategory(e.target.value)}>
-                {achievementCategories.map((cat) => (
-                  <option key={cat}>{cat}</option>
-                ))}
-              </select>
             )}
           </div>
-
-          {catalogSwitch === 'hackathons' ? (
-            <>
-              <div className="results-line">
-                <span>{filteredHackathons.length} active hackathons</span>
-              </div>
-              <HackathonCardsGrid list={filteredHackathons} />
-            </>
-          ) : catalogSwitch === 'achievements' ? (
-            <AchievementsCarousel list={filteredAchievements} />
-          ) : (
-            <>
-              <div className="results-line">
-                <span>{filteredOpportunities.length} matching placement/internship slots</span>
-              </div>
-              <div className="list-stack">
-                {filteredOpportunities.map((o) => (
-                  <OpportunityCard key={o.id} opportunity={o} />
-                ))}
-                {!filteredOpportunities.length && (
-                  <Empty
-                    title="No matching slots"
-                    text="Try switching the filter to All Slots or explore Hackathons and Achievements above."
-                  />
-                )}
-              </div>
-            </>
-          )}
-        </>
-      ) : (
-        <div className="list-stack">
-          {applications.length === 0 ? (
-            <Empty title="No applications yet" text="Apply to an open slot to start tracking your rounds." />
-          ) : (
-            applications.map((app) => {
-              const pipe = pipeline.find((p) => p.applicationId === app.id);
-              const canWithdraw = ['applied', 'eligible', 'ineligible'].includes(app.status);
-              const canRespondOffer = pipe?.overallStatus === 'offer_released';
-              return (
-                <div className="card" key={app.id} style={{ padding: 18 }}>
-                  <div className="op-title">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                      <CompanyLogoBadge name={app.companyName} logoUrl={app.companyLogoUrl} />
-                      <div>
-                        <b>
-                          {app.companyName} — {app.driveTitle}
-                        </b>
-                        <small>
-                          Applied {new Date(app.appliedAt).toLocaleDateString('en-IN')} • Current Round:{' '}
-                          <b>{pipe?.currentStageName || app.currentRound}</b>
-                        </small>
-                      </div>
-                    </div>
-                    <span className="tag green">{(pipe?.stageStatus || app.status).replace(/_/g, ' ')}</span>
-                  </div>
-                  {app.eligibilityFailReason && (
-                    <p style={{ color: '#1E3A8A', fontSize: 13, marginTop: 6 }}>
-                      Eligibility note: {app.eligibilityFailReason}
-                    </p>
-                  )}
-                  {pipe?.stageHistory && pipe.stageHistory.length > 0 && (() => {
-                    const seen = new Set<string>();
-                    const uniqueChips = pipe.stageHistory.filter((h) => {
-                      const sig = `${h.stageName}|${h.status}|${h.score ?? ''}`;
-                      if (seen.has(sig)) return false;
-                      seen.add(sig);
-                      return true;
-                    });
-                    return (
-                      <div className="tag-row" style={{ marginTop: 10 }}>
-                        {uniqueChips.map((h) => (
-                          <span className="tag" key={h.historyId}>
-                            {h.stageName}: {h.status.replace(/_/g, ' ')}
-                            {h.score !== undefined ? ` (${h.score}/100)` : ''}
-                          </span>
-                        ))}
-                      </div>
-                    );
-                  })()}
-                  <div className="op-footer" style={{ marginTop: 12, flexWrap: 'wrap', gap: 10 }}>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-                      <small>
-                        {pipe?.offerCtcLpa ? `Offer CTC: ${pipe.offerCtcLpa} LPA` : `CGPA submitted: ${app.studentCgpa}`}
-                      </small>
-                      {isSafeHttpPdfUrl(app.resumeVersionUrl) ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPreviewPdf({
-                                title: `${app.companyName} — Resume`,
-                                fileName:
-                                  app.resumeSource === 'slot_custom'
-                                    ? `${app.companyName}_custom_resume.pdf`
-                                    : 'default_profile_resume.pdf',
-                                url: app.resumeVersionUrl!,
-                              })
-                            }
-                            className="text-link"
-                            style={{ fontSize: 12, background: 'none', border: 0, padding: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                          >
-                            <Eye size={13} />
-                            {app.resumeSource === 'slot_custom'
-                              ? 'Preview Uploaded Resume'
-                              : 'Preview Default Resume'}
-                          </button>
-                          <a
-                            href={withoutPdfSidebarUrl(app.resumeVersionUrl!)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-link"
-                            style={{ fontSize: 11.5 }}
-                          >
-                            Open Tab
-                          </a>
-                        </div>
-                      ) : (
-                        <small style={{ color: '#475569' }}>No PDF linked yet</small>
-                      )}
-                      {app.status !== 'withdrawn' && (
-                        <label className="upload-link" style={{ fontSize: 11, padding: '4px 9px' }}>
-                          {busyId === `res-${app.id}` ? 'Uploading...' : 'Upload Resume'}
-                          <input
-                            type="file"
-                            accept=".pdf,application/pdf"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = '';
-                              if (!file) return;
-                              if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-                                setFeedbackIsError(true);
-                                setFeedback('Only PDF (.pdf) resumes are allowed.');
-                                return;
-                              }
-                              if (file.size > 10 * 1024 * 1024) {
-                                setFeedbackIsError(true);
-                                setFeedback('Resume PDF exceeds the 10 MB size limit.');
-                                return;
-                              }
-                              setBusyId(`res-${app.id}`);
-                              setFeedbackIsError(false);
-                              void uploadSlotApplicationResume(app.id, file)
-                                .then(() => {
-                                  setFeedback('Resume PDF updated for this application.');
-                                  return reload();
-                                })
-                                .catch((err) => {
-                                  setFeedbackIsError(true);
-                                  setFeedback(err instanceof Error ? err.message : 'Failed to upload resume PDF');
-                                })
-                                .finally(() => setBusyId(null));
-                            }}
-                          />
-                        </label>
-                      )}
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      {canWithdraw && (
-                        <StudentButton
-                          variant="outline"
-                          disabled={busyId === app.id}
-                          onClick={() =>
-                            setConfirmAction({ kind: 'withdraw', id: app.id, company: app.companyName })
-                          }
-                        >
-                          Withdraw
-                        </StudentButton>
-                      )}
-                      {canRespondOffer && pipe && (
-                        <>
-                          <StudentButton
-                            disabled={busyId === pipe.id}
-                            onClick={() => void handleOfferResponse(pipe.id, 'offer_accepted')}
-                          >
-                            Accept Offer
-                          </StudentButton>
-                          <StudentButton
-                            variant="outline"
-                            disabled={busyId === pipe.id}
-                            onClick={() =>
-                              setConfirmAction({ kind: 'decline', id: pipe.id, company: app.companyName })
-                            }
-                          >
-                            Decline
-                          </StudentButton>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
         </div>
       )}
 
@@ -1803,6 +1926,7 @@ function Calendar() {
 
 function AchievementsCarousel({ list }: { list: Achievement[] }) {
   const [activeIdx, setActiveIdx] = useState(0);
+  const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
   const [paused, setPaused] = useState(false);
   const [selected, setSelected] = useState<Achievement | null>(null);
 
@@ -1815,6 +1939,7 @@ function AchievementsCarousel({ list }: { list: Achievement[] }) {
   useEffect(() => {
     if (list.length <= 1 || paused || selected) return;
     const id = window.setInterval(() => {
+      setSlideDir('next');
       setActiveIdx((prev) => (prev + 1) % list.length);
     }, 4500);
     return () => window.clearInterval(id);
@@ -1838,7 +1963,23 @@ function AchievementsCarousel({ list }: { list: Achievement[] }) {
     );
   }
 
-  const current = list[activeIdx % list.length];
+  const currentIdx = activeIdx % list.length;
+  const current = list[currentIdx];
+
+  const goPrev = () => {
+    setSlideDir('prev');
+    setActiveIdx((prev) => (prev - 1 + list.length) % list.length);
+  };
+
+  const goNext = () => {
+    setSlideDir('next');
+    setActiveIdx((prev) => (prev + 1) % list.length);
+  };
+
+  const goTo = (idx: number) => {
+    setSlideDir(idx >= currentIdx ? 'next' : 'prev');
+    setActiveIdx(idx);
+  };
 
   return (
     <>
@@ -1856,7 +1997,7 @@ function AchievementsCarousel({ list }: { list: Achievement[] }) {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ fontSize: 12, fontWeight: 600, color: '#64748B' }}>
-              {(activeIdx % list.length) + 1} / {list.length}
+              {currentIdx + 1} / {list.length}
             </span>
             {list.length > 1 && (
               <button
@@ -1877,7 +2018,7 @@ function AchievementsCarousel({ list }: { list: Achievement[] }) {
             <button
               type="button"
               className="ach-nav-arrow left"
-              onClick={() => setActiveIdx((prev) => (prev - 1 + list.length) % list.length)}
+              onClick={goPrev}
               aria-label="Previous achievement"
             >
               <ChevronLeft size={18} />
@@ -1885,8 +2026,9 @@ function AchievementsCarousel({ list }: { list: Achievement[] }) {
           )}
 
           <button
+            key={`${current.id}-${currentIdx}`}
             type="button"
-            className="ach-image-btn"
+            className={`ach-image-btn ach-slide-${slideDir}`}
             onClick={() => setSelected(current)}
             aria-label={`Inspect achievement: ${current.title}`}
           >
@@ -1906,15 +2048,24 @@ function AchievementsCarousel({ list }: { list: Achievement[] }) {
             <button
               type="button"
               className="ach-nav-arrow right"
-              onClick={() => setActiveIdx((prev) => (prev + 1) % list.length)}
+              onClick={goNext}
               aria-label="Next achievement"
             >
               <ChevronRight size={18} />
             </button>
           )}
+
+          {list.length > 1 && (
+            <div className="ach-progress-track" aria-hidden="true">
+              <span
+                key={`prog-${currentIdx}`}
+                className={`ach-progress-fill ${paused || selected ? 'paused' : ''}`}
+              />
+            </div>
+          )}
         </div>
 
-        <div className="ach-caption-bar">
+        <div key={`cap-${current.id}-${currentIdx}`} className="ach-caption-bar ach-caption-enter">
           <div className="ach-caption-meta">
             <div>
               <h3>{current.title}</h3>
@@ -1935,10 +2086,10 @@ function AchievementsCarousel({ list }: { list: Achievement[] }) {
                   key={item.id}
                   type="button"
                   role="tab"
-                  aria-selected={idx === activeIdx % list.length}
+                  aria-selected={idx === currentIdx}
                   aria-label={item.title}
-                  className={idx === activeIdx % list.length ? 'active' : ''}
-                  onClick={() => setActiveIdx(idx)}
+                  className={idx === currentIdx ? 'active' : ''}
+                  onClick={() => goTo(idx)}
                 />
               ))}
             </div>

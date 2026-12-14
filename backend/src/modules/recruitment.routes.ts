@@ -848,7 +848,7 @@ recruitmentRouter.post(
           .from('recruitment_pipeline')
           .select('*', { count: 'exact', head: true })
           .in('application_id', studentAppIds)
-          .eq('overall_status', 'offer_accepted');
+          .in('overall_status', ['selected', 'offer_accepted']);
         if ((acceptedCount ?? 0) >= maxOffers) {
           throw badRequest(`Maximum allowed accepted offers (${maxOffers}) reached`, 'MAX_OFFERS_REACHED');
         }

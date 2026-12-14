@@ -67,6 +67,10 @@ const FALLBACK_STRUCTURE: SystemStructureConfig = {
     logoUrl: '/connectx-logo.jpeg',
   },
   academicCycle: '2026-27',
+  placementCellEmail: 'placements@universalai.in',
+  maxOffersPerStudent: 2,
+  dreamTierThresholdLpa: 12,
+  superDreamThresholdLpa: 18,
   registrationCodeRequired: true,
 };
 
@@ -91,6 +95,10 @@ function normalizeStructure(
       digestEnabled: true,
     },
     academicCycle: patch.academicCycle ?? base.academicCycle ?? '2026-27',
+    placementCellEmail: patch.placementCellEmail ?? base.placementCellEmail ?? 'placements@universalai.in',
+    maxOffersPerStudent: patch.maxOffersPerStudent ?? base.maxOffersPerStudent ?? 2,
+    dreamTierThresholdLpa: patch.dreamTierThresholdLpa ?? base.dreamTierThresholdLpa ?? 12,
+    superDreamThresholdLpa: patch.superDreamThresholdLpa ?? base.superDreamThresholdLpa ?? 18,
     registrationCodeRequired:
       patch.registrationCodeRequired !== undefined
         ? patch.registrationCodeRequired
@@ -117,6 +125,10 @@ interface SystemConfigContextValue {
   branding: BrandingConfig;
   emailPreferences: EmailPreferencesConfig;
   academicCycle: string;
+  placementCellEmail: string;
+  maxOffersPerStudent: number;
+  dreamTierThresholdLpa: number;
+  superDreamThresholdLpa: number;
   registrationCodeRequired: boolean;
   lastRealtimeTick: number;
   reloadStructure: () => Promise<void>;
@@ -168,6 +180,13 @@ export function SystemConfigProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void reloadStructure();
   }, [reloadStructure, session?.user.id]);
+
+  useEffect(() => {
+    const titleBrand = config.branding.shortName || 'ConnectX';
+    const fullInst = config.branding.fullName || 'Universal AI University';
+    const sub = config.branding.subtitle || 'Placement Portal';
+    document.title = `${titleBrand} • ${sub} — ${fullInst}`;
+  }, [config.branding.shortName, config.branding.fullName, config.branding.subtitle]);
 
   // Throttled SSE listener for realtime updates with automatic reconnect on stream drop
   useEffect(() => {
@@ -271,6 +290,10 @@ export function SystemConfigProvider({ children }: { children: ReactNode }) {
           digestEnabled: true,
         },
         academicCycle: config.academicCycle ?? '2026-27',
+        placementCellEmail: config.placementCellEmail ?? 'placements@universalai.in',
+        maxOffersPerStudent: config.maxOffersPerStudent ?? 2,
+        dreamTierThresholdLpa: config.dreamTierThresholdLpa ?? 12,
+        superDreamThresholdLpa: config.superDreamThresholdLpa ?? 18,
         registrationCodeRequired: config.registrationCodeRequired !== false,
         lastRealtimeTick,
         reloadStructure,
