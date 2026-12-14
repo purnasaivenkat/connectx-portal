@@ -1,8 +1,10 @@
 import { useState, type ComponentType } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowLeft,
   ArrowLeftRight,
   BarChart3,
+  Bell,
   BookOpen,
   Bot,
   Briefcase,
@@ -23,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { AdminRole, Permission } from '@/types';
 import { useAuth } from '@/context/AuthContext';
+import { useNotificationCenter } from '@/context/NotificationCenterContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
 import { getRoleLabel, ROLE_DEFINITIONS } from '@/rbac/permissions';
 import { API_CONFIG } from '@/services/api';
@@ -51,11 +54,11 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Placement Core',
     items: [
-      { label: 'Student Management', to: '/students', icon: GraduationCap, permission: 'students:read' },
-      { label: 'Company Management', to: '/companies', icon: Building2, permission: 'companies:read' },
       { label: 'Placement Drives', to: '/drives', icon: Briefcase, permission: 'drives:read' },
       { label: 'Applications', to: '/applications', icon: ClipboardList, permission: 'applications:read' },
       { label: 'Recruitment & Selection', to: '/recruitment', icon: GitMerge, permission: 'recruitment:read' },
+      { label: 'Company Management', to: '/companies', icon: Building2, permission: 'companies:read' },
+      { label: 'Student Management', to: '/students', icon: GraduationCap, permission: 'students:read' },
     ],
   },
   {
@@ -71,6 +74,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Email Automation', to: '/email-automation', icon: Mail, permission: 'emails:read' },
       { label: 'Calendar & Scheduling', to: '/calendar', icon: CalendarDays, permission: 'calendar:read' },
       { label: 'Analytics & Reports', to: '/analytics', icon: BarChart3, permission: 'analytics:read' },
+      { label: 'Notifications', to: '/notifications', icon: Bell, permission: 'dashboard:view' },
     ],
   },
   {
@@ -84,6 +88,7 @@ const NAV_GROUPS: NavGroup[] = [
 export function AdminLayout() {
   const { user, can, logout, switchDemoRole } = useAuth();
   const { branding } = useSystemConfig();
+  const { unreadCount } = useNotificationCenter();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
@@ -258,6 +263,20 @@ export function AdminLayout() {
             >
               <Menu className="h-5 w-5" />
             </button>
+            {location.pathname !== '/dashboard' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.history.length > 1) navigate(-1);
+                  else navigate('/dashboard');
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-uai-navy hover:bg-slate-50 cursor-pointer"
+                aria-label="Go back"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back</span>
+              </button>
+            )}
             <div className="flex items-center gap-2">
               <span className="hidden h-2 w-2 rounded-full bg-[#1D4ED8] sm:inline-block" />
               <span className="hidden text-xs font-medium text-slate-500 sm:inline">Admin Portal</span>
@@ -287,6 +306,21 @@ export function AdminLayout() {
             <Badge variant={API_CONFIG.useMockApi ? 'info' : 'success'} className="hidden md:inline-flex">
               {API_CONFIG.useMockApi ? 'Preview Mode' : 'Live Portal'}
             </Badge>
+
+            <button
+              type="button"
+              onClick={() => navigate('/notifications')}
+              className="relative rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-uai-navy cursor-pointer"
+              title="Notifications history"
+              aria-label="Notifications history"
+            >
+              <Bell className="h-4 w-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-uai-royal px-1 text-[10px] font-bold text-white">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
 
             {/* RBAC Role Switcher (Demo convenience only in mock mode) */}
             {user && API_CONFIG.useMockApi && (
@@ -346,7 +380,7 @@ export function AdminLayout() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8">
+        <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 sm:p-6 lg:p-8">
           {API_CONFIG.useMockApi && user && user.role !== 'super_admin' && user.role !== 'placement_officer' && (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-uai-border bg-uai-royal-tint/60 px-4 py-2.5 text-xs text-uai-navy">
               <span>

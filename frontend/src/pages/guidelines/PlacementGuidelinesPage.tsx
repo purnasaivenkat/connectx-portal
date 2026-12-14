@@ -82,6 +82,12 @@ export function PlacementGuidelinesPage() {
     setError(null);
     setSaving(true);
     try {
+      const normalizedSummary =
+        form.summary.trim() ||
+        (pdfFile || form.attachmentFileName ? 'Official Placement Policy PDF' : '');
+      const normalizedContent =
+        form.content.trim() ||
+        (pdfFile || form.attachmentFileName ? 'Refer to the attached official Placement Guidelines PDF.' : '');
       if (editingItem) {
         const updated = await guidelinesService.update(
           editingItem.id,
@@ -89,8 +95,8 @@ export function PlacementGuidelinesPage() {
             title: form.title,
             category: form.category,
             version: form.version,
-            summary: form.summary,
-            content: form.content,
+            summary: normalizedSummary,
+            content: normalizedContent,
             isPublishedToStudents: form.isPublishedToStudents,
           },
           pdfFile ?? undefined
@@ -100,6 +106,8 @@ export function PlacementGuidelinesPage() {
         const created = await guidelinesService.create(
           {
             ...form,
+            summary: normalizedSummary,
+            content: normalizedContent,
             attachmentFileName: pdfFile?.name || form.attachmentFileName || undefined,
             updatedBy: user?.fullName ?? 'Admin',
           },
@@ -354,19 +362,19 @@ export function PlacementGuidelinesPage() {
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Summary</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Summary (optional when PDF attached)</label>
             <input
-              required
+              required={!pdfFile && !form.attachmentFileName}
               value={form.summary}
               onChange={(e) => setForm({ ...form, summary: e.target.value })}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Policy Highlights / Notes</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Policy Highlights / Notes (optional when PDF attached)</label>
             <textarea
-              rows={3}
-              required
+              rows={2}
+              required={!pdfFile && !form.attachmentFileName}
               value={form.content}
               onChange={(e) => setForm({ ...form, content: e.target.value })}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"

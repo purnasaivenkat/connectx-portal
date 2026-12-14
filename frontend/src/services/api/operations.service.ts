@@ -525,17 +525,31 @@ export const calendarService = {
 
     return simulateLatency(created);
   },
-  async updateEventStatus(id: string, status: CalendarEvent['status']): Promise<CalendarEvent> {
+  async updateEvent(
+    id: string,
+    patch: Partial<Omit<CalendarEvent, 'id'>> & { rescheduleReason?: string }
+  ): Promise<CalendarEvent> {
     if (!API_CONFIG.useMockApi) {
       return apiRequest<CalendarEvent>(`/calendar/events/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status }),
+        body: JSON.stringify(patch),
       });
     }
-    const evt = mockStore.calendarEvents.find((e) => e.id === id);
-    if (!evt) throw new Error('Calendar event not found');
-    evt.status = status;
-    return simulateLatency(evt);
+    const idx = mockStore.calendarEvents.findIndex((e) => e.id === id);
+    if (idx === -1) throw new Error('Calendar event not found');
+    mockStore.calendarEvents[idx] = { ...mockStore.calendarEvents[idx], ...patch };
+    return simulateLatency(mockStore.calendarEvents[idx]);
+  },
+  async updateEventStatus(id: string, status: CalendarEvent['status']): Promise<CalendarEvent> {
+    return this.updateEvent(id, { status });
+  },
+  async deleteEvent(id: string): Promise<void> {
+    if (!API_CONFIG.useMockApi) {
+      await apiRequest(`/calendar/events/${id}`, { method: 'DELETE' });
+      return;
+    }
+    const idx = mockStore.calendarEvents.findIndex((e) => e.id === id);
+    if (idx !== -1) mockStore.calendarEvents.splice(idx, 1);
   },
 };
 

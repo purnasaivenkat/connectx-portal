@@ -257,16 +257,25 @@ studentsRouter.patch(
       }
       const requestedDept = payload.department ?? payload.branch;
       const existingDept = String(existing.department || existing.branch || '');
-      if (
-        requestedDept !== undefined &&
-        requestedDept.trim().toLowerCase() !== existingDept.trim().toLowerCase()
-      ) {
-        throw forbidden(
-          'Department / stream is assigned by the Placement Cell Admin and cannot be modified by students.',
-          'DEPARTMENT_ADMIN_LOCKED'
-        );
+        if (
+          requestedDept !== undefined &&
+          requestedDept.trim().toLowerCase() !== existingDept.trim().toLowerCase()
+        ) {
+          throw forbidden(
+            'Department / stream is assigned by the Placement Cell Admin and cannot be modified by students.',
+            'DEPARTMENT_ADMIN_LOCKED'
+          );
+        }
+        if (
+          payload.cgpa !== undefined &&
+          Math.abs(Number(payload.cgpa) - Number(existing.cgpa ?? 0)) > 0.001
+        ) {
+          throw forbidden(
+            'CGPA is maintained and updated exclusively by the Placement Cell Admin.',
+            'CGPA_ADMIN_LOCKED'
+          );
+        }
       }
-    }
 
     const profilePatch: Record<string, unknown> = {};
     if (payload.fullName) {
@@ -286,7 +295,7 @@ studentsRouter.patch(
     if (payload.section !== undefined) studentPatch.section = payload.section.trim();
     if (payload.degree !== undefined) studentPatch.degree = payload.degree;
     if (payload.university !== undefined) studentPatch.university = payload.university;
-    if (payload.cgpa !== undefined) studentPatch.cgpa = payload.cgpa;
+    if (req.user!.role !== 'student' && payload.cgpa !== undefined) studentPatch.cgpa = payload.cgpa;
     if (payload.activeBacklogs !== undefined) studentPatch.active_backlogs = payload.activeBacklogs;
     if (payload.tenthPercent !== undefined) studentPatch.tenth_percent = payload.tenthPercent;
     if (payload.twelfthPercent !== undefined) studentPatch.twelfth_percent = payload.twelfthPercent;

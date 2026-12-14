@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Briefcase, Calendar, CheckCircle2, Edit3, FolderOpen, Image as ImageIcon, MapPin, Plus, Shield, Trash2, X } from 'lucide-react';
 import {
   type BatchCohort,
@@ -19,6 +19,7 @@ import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader } from
 import { RecruitmentStagesEditor } from '@/components/recruitment/RecruitmentStagesEditor';
 
 export function PlacementDrivesPage() {
+  const navigate = useNavigate();
   const { user, can } = useAuth();
   const { batches, departments } = useSystemConfig();
   const [searchParams] = useSearchParams();
@@ -297,12 +298,10 @@ export function PlacementDrivesPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {can('companies:write') && (
-              <Link to="/companies">
-                <Button size="sm" variant="outline">
-                  <Plus className="h-4 w-4" />
-                  Add Partner Company
-                </Button>
-              </Link>
+              <Button size="sm" variant="outline" onClick={() => navigate('/companies')}>
+                <Plus className="h-4 w-4" />
+                Add Partner Company
+              </Button>
             )}
             {can('drives:write') && (
               <Button size="sm" onClick={openCreateModal}>
@@ -417,11 +416,9 @@ export function PlacementDrivesPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <Link to={`/drives/${drive.id}`}>
-                      <Button size="sm">
-                        <FolderOpen className="h-3.5 w-3.5" /> Open Slot Workspace
-                      </Button>
-                    </Link>
+                    <Button size="sm" onClick={() => navigate(`/drives/${drive.id}`)}>
+                      <FolderOpen className="h-3.5 w-3.5" /> Open Slot Workspace
+                    </Button>
                     {can('drives:write') && (
                       <Button variant="outline" size="sm" onClick={() => openEditModal(drive)}>
                         <Edit3 className="h-3.5 w-3.5" /> Edit

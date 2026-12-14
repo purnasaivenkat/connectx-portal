@@ -324,7 +324,7 @@ export const recruitmentService = {
       targetStageId: string;
       targetStageName: string;
       stageStatus: CandidateStageStatus;
-      score?: number;
+      score?: number | null;
       interviewerNotes?: string;
       offerCtcLpa?: number;
     }
@@ -345,7 +345,8 @@ export const recruitmentService = {
     item.stageStatus = patch.stageStatus;
     item.overallStatus = deriveOverallStatus(patch.stageStatus);
 
-    if (patch.score !== undefined) item.score = patch.score;
+    if (patch.score === null) item.score = undefined;
+    else if (patch.score !== undefined) item.score = patch.score;
     if (patch.interviewerNotes !== undefined) item.interviewerNotes = patch.interviewerNotes;
     if (
       patch.offerCtcLpa !== undefined &&
@@ -364,7 +365,7 @@ export const recruitmentService = {
       stageName: patch.targetStageName,
       status: patch.stageStatus,
       feedback: patch.interviewerNotes,
-      score: patch.score,
+      score: patch.score === null ? undefined : patch.score,
       updatedAt: now,
     });
     item.updatedAt = now;

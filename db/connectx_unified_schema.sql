@@ -767,7 +767,8 @@ $$;
 -- ----------------------------------------------------------------------------
 -- 6. Aggregated Views for Slots, Companies & Analytics (RLS-aware via security_invoker)
 -- ----------------------------------------------------------------------------
-CREATE OR REPLACE VIEW public.companies_public
+DROP VIEW IF EXISTS public.companies_public;
+CREATE VIEW public.companies_public
 WITH (security_invoker = true) AS
 SELECT
   id,
@@ -781,7 +782,8 @@ SELECT
 FROM public.companies
 WHERE status = 'active';
 
-CREATE OR REPLACE VIEW public.drive_summary_stats
+DROP VIEW IF EXISTS public.drive_summary_stats;
+CREATE VIEW public.drive_summary_stats
 WITH (security_invoker = true) AS
 SELECT
   d.id AS drive_id,
@@ -797,7 +799,8 @@ LEFT JOIN public.applications a ON a.drive_id = d.id
 LEFT JOIN public.recruitment_pipeline rp ON rp.application_id = a.id
 GROUP BY d.id;
 
-CREATE OR REPLACE VIEW public.company_summary_stats
+DROP VIEW IF EXISTS public.company_summary_stats;
+CREATE VIEW public.company_summary_stats
 WITH (security_invoker = true) AS
 SELECT
   c.id AS company_id,
@@ -811,7 +814,8 @@ LEFT JOIN public.applications a ON a.drive_id = d.id
 LEFT JOIN public.recruitment_pipeline rp ON rp.application_id = a.id
 GROUP BY c.id;
 
-CREATE OR REPLACE VIEW public.analytics_batch_metrics
+DROP VIEW IF EXISTS public.analytics_batch_metrics;
+CREATE VIEW public.analytics_batch_metrics
 WITH (security_invoker = true) AS
 SELECT
   s.batch,
@@ -1373,119 +1377,119 @@ INSERT INTO public.email_templates (name, subject, category, trigger_event, body
 VALUES
   (
     'New Opportunity Alert',
-    'New Opportunity: {{company_name}} — {{drive_title}} ({{ctc_display}})',
+    '[ConnectX Placements] New {{drive_type}} Opening: {{company_name}} — {{role_name}} ({{ctc_display}})',
     'opportunity_alert',
     'new_opportunity',
-    'Hello {{student_name}},\n\nA new {{drive_type}} opportunity matching your eligibility profile is now open!\nCompany: {{company_name}}\nRole: {{role_name}} ({{ctc_display}})\nApply Deadline: {{deadline}}\n\nLog in to the ConnectX Student Portal to apply with your profile PDF or a tailored resume.\n\nConnectX Placement Cell',
-    'Alerts eligible students immediately or in their daily digest when a new placement/internship slot opens.',
+    'Dear {{student_name}},\n\nYou have been identified as eligible for a new {{drive_type}} recruitment slot now open on the ConnectX Placement Portal.\n\nCompany: {{company_name}}\nDrive / Slot: {{drive_title}}\nRole: {{role_name}}\nCompensation: {{ctc_display}}\nApplication Deadline: {{deadline}}\n\nEnroll / Opt-In: If you would like to participate in this drive, please sign in to the ConnectX Student Portal before the deadline to review the job description and confirm your enrollment with your profile PDF or a tailored resume.\n\nWarm regards,\nTraining & Placement Cell\nUniversal AI University',
+    'Executive notification inviting eligible students to enroll when a new placement or internship slot opens.',
     ARRAY['student_name', 'company_name', 'drive_title', 'role_name', 'drive_type', 'ctc_display', 'deadline']
   ),
   (
     'Application Receipt Confirmation',
-    'Application Received: {{drive_title}} at {{company_name}}',
+    '[ConnectX Placements] Application Confirmed: {{company_name}} — {{drive_title}}',
     'application_receipt',
     'application_submitted',
-    'Dear {{student_name}},\n\nYour application for {{role_name}} ({{drive_type}}) with {{company_name}} (Roll No: {{roll_number}}) has been recorded.\nCurrent Stage: {{round_name}}.\n\nRegards,\nConnectX Placement Cell',
-    'Confirms receipt of student application for a placement drive.',
+    'Dear {{student_name}},\n\nThank you for applying through the ConnectX Placement Portal. Your application has been formally recorded and queued for recruitment screening.\n\nCandidate ID / Roll No: {{roll_number}}\nOrganization: {{company_name}}\nDrive: {{drive_title}}\nPosition Applied: {{role_name}} ({{drive_type}})\nCurrent Stage: {{round_name}}\n\nYou will receive automated notifications as your application progresses through eligibility verification and subsequent selection rounds.\n\nWarm regards,\nTraining & Placement Cell\nUniversal AI University',
+    'Formal acknowledgement confirming receipt of a student application for a placement drive.',
     ARRAY['student_name', 'roll_number', 'company_name', 'drive_title', 'role_name', 'drive_type', 'round_name']
   ),
   (
     'Eligibility Evaluation Result',
-    'Eligibility Update: {{company_name}} — {{drive_title}}',
+    '[ConnectX Placements] Eligibility Screening Update: {{company_name}} — {{drive_title}}',
     'application_receipt',
     'eligibility_evaluated',
-    'Dear {{student_name}},\n\nYour eligibility check for {{company_name}} ({{drive_title}}) has completed.\nStatus: {{eligibility_status}}\nNotes: {{remarks}}\n\nRegards,\nConnectX Placement Cell',
-    'Informs the student about automated eligibility verification results.',
+    'Dear {{student_name}},\n\nThe automated eligibility screening for your application with {{company_name}} has been completed.\n\nCompany: {{company_name}}\nDrive: {{drive_title}}\nEligibility Status: {{eligibility_status}}\nEvaluation Remarks: {{remarks}}\n\nPlease visit the ConnectX Student Portal to review your application status and upcoming schedule.\n\nWarm regards,\nTraining & Placement Cell\nUniversal AI University',
+    'Clear eligibility screening outcome report sent after slot criteria evaluation.',
     ARRAY['student_name', 'company_name', 'drive_title', 'eligibility_status', 'remarks']
   ),
   (
     'Shortlist Confirmation',
-    'Shortlisted for {{company_name}} — {{round_name}}',
+    '[ConnectX Placements] Congratulations — Shortlisted by {{company_name}} ({{round_name}})',
     'shortlist_alert',
     'shortlisted',
-    'Congratulations {{student_name}}!\n\nYou have been shortlisted for {{company_name}} ({{drive_title}}).\nInitial Round: {{round_name}}.\n\nPlease watch your calendar for schedule updates.\nConnectX Placement Cell',
+    'Dear {{student_name}},\n\nCongratulations! Following initial screening, you have been shortlisted for the {{company_name}} recruitment process.\n\nOrganization: {{company_name}}\nDrive: {{drive_title}}\nInitial Round Assigned: {{round_name}}\n\nNext Steps: Please ensure your schedule availability, review company fundamentals, and monitor the Student Portal Calendar for panel timings and venue/link details.\n\nBest wishes,\nTraining & Placement Cell\nUniversal AI University',
     'Notifies candidates shortlisted into a company recruitment slot.',
     ARRAY['student_name', 'company_name', 'drive_title', 'round_name']
   ),
   (
     'Recruitment Round Scheduled',
-    'Round Scheduled: {{round_name}} — {{company_name}}',
+    '[ConnectX Placements] Action Required: {{round_name}} Scheduled — {{company_name}}',
     'interview_invite',
     'round_scheduled',
-    'Dear {{student_name}},\n\nYour {{round_name}} for {{company_name}} ({{drive_title}}) is scheduled.\nDate/Time: {{schedule_time}}\nVenue/Link: {{venue_or_link}}\n\nBest wishes,\nConnectX Placement Cell',
-    'Shares round timing and venue/meeting link details.',
-    ARRAY['student_name', 'company_name', 'drive_title', 'round_name', 'schedule_time', 'venue_or_link']
+    'Dear {{student_name}},\n\nYour participation has been scheduled for the next stage of the {{company_name}} recruitment process.\n\nOrganization: {{company_name}}\nDrive: {{drive_title}}\nAssessment / Round: {{round_name}}\nScheduled Date & Time: {{schedule_time}}\nVenue / Meeting Link: {{venue_or_link}}\nAdditional Notes: {{remarks}}\n\nGuidelines: Please join or report at least 15 minutes prior to your scheduled slot with your University ID card and an updated copy of your resume.\n\nBest wishes,\nTraining & Placement Cell\nUniversal AI University',
+    'Shares official round schedule, timing, venue/meeting link, and candidate reporting instructions.',
+    ARRAY['student_name', 'company_name', 'drive_title', 'round_name', 'schedule_time', 'venue_or_link', 'remarks']
   ),
   (
     'Round Cleared & Progression',
-    'Round Cleared: {{round_name}} — {{company_name}}',
+    '[ConnectX Placements] Congratulations! Cleared {{round_name}} — {{company_name}}',
     'round_update',
     'round_passed',
-    'Great job {{student_name}}!\n\nYou have cleared {{round_name}} for {{company_name}} ({{drive_title}}).\nNext Stage: {{next_round_name}}.\n{{remarks}}\n\nConnectX Placement Cell',
-    'Congratulates candidates who pass a round and previews the next step.',
+    'Dear {{student_name}},\n\nCongratulations on your performance! We are delighted to share that you have successfully cleared the {{round_name}} stage for {{company_name}}.\n\nOrganization: {{company_name}}\nDrive: {{drive_title}}\nCompleted Stage: {{round_name}}\nAdvanced To: {{next_round_name}}\nPanel Remarks: {{remarks}}\n\nFurther scheduling details for {{next_round_name}} will be published on the ConnectX Portal shortly.\n\nBest regards,\nTraining & Placement Cell\nUniversal AI University',
+    'Congratulates candidates who clear a round and outlines progression to the next stage.',
     ARRAY['student_name', 'company_name', 'drive_title', 'round_name', 'next_round_name', 'remarks']
   ),
   (
     'Round On Hold Notice',
-    'Application Update (On Hold): {{company_name}} — {{round_name}}',
+    '[ConnectX Placements] Application Status Under Review: {{company_name}} — {{round_name}}',
     'round_update',
     'round_on_hold',
-    'Dear {{student_name}},\n\nYour evaluation for {{round_name}} with {{company_name}} ({{drive_title}}) is currently on hold pending final panel review.\nNotes: {{remarks}}\n\nConnectX Placement Cell',
-    'Informs candidates whose round evaluation is pending panel review.',
+    'Dear {{student_name}},\n\nThis is an update regarding your recent evaluation for {{company_name}}. Your candidature is currently placed on hold while the recruiting panel finalizes consolidated cohort shortlists.\n\nOrganization: {{company_name}}\nDrive: {{drive_title}}\nEvaluated Stage: {{round_name}}\nReviewer Notes: {{remarks}}\n\nNo further action is required from your side at this moment. We will notify you promptly once a final decision is issued.\n\nWarm regards,\nTraining & Placement Cell\nUniversal AI University',
+    'Professional status update when a candidate evaluation is pending final panel review.',
     ARRAY['student_name', 'company_name', 'drive_title', 'round_name', 'remarks']
   ),
   (
     'Round Outcome Notice',
-    'Recruitment Update: {{company_name}} — {{drive_title}}',
+    '[ConnectX Placements] Recruitment Status Update: {{company_name}} — {{drive_title}}',
     'rejection_notice',
     'round_failed',
-    'Dear {{student_name}},\n\nThank you for participating in {{round_name}} for {{company_name}} ({{drive_title}}). Unfortunately, you will not be advancing to the next round.\nFeedback: {{remarks}}\n\nKeep preparing — more opportunities await!\nConnectX Placement Cell',
-    'Polite outcome update when a candidate does not advance.',
+    'Dear {{student_name}},\n\nThank you for your time, effort, and participation in the {{company_name}} campus recruitment drive. After careful evaluation following {{round_name}}, the recruiting panel has decided not to advance your candidature further in this drive.\n\nOrganization: {{company_name}}\nDrive: {{drive_title}}\nEvaluated Stage: {{round_name}}\nPanel Feedback: {{remarks}}\n\nWe encourage you to reflect on the feedback and continue preparing for upcoming drives — several high-impact opportunities remain open on the ConnectX Portal.\n\nWith best wishes,\nTraining & Placement Cell\nUniversal AI University',
+    'Respectful, constructive outcome communication when a candidate does not advance.',
     ARRAY['student_name', 'company_name', 'drive_title', 'round_name', 'remarks']
   ),
   (
     'Interview Invitation',
-    'Interview Invite: {{round_name}} with {{company_name}}',
+    '[ConnectX Placements] Official Interview Invitation: {{company_name}} — {{round_name}}',
     'interview_invite',
     'interview_scheduled',
-    'Dear {{student_name}},\n\nYou are invited to {{round_name}} for {{company_name}} ({{drive_title}}).\nSchedule: {{schedule_time}}\nLocation / Meeting Link: {{venue_or_link}}\n\nConnectX Placement Cell',
-    'Dispatches formal interview slot details to candidates.',
+    'Dear {{student_name}},\n\nYou are formally invited to attend the {{round_name}} session conducted by {{company_name}}.\n\nOrganization: {{company_name}}\nDrive: {{drive_title}}\nInterview Round: {{round_name}}\nDate & Time: {{schedule_time}}\nRoom / Meeting Link: {{venue_or_link}}\n\nPlease ensure a stable internet connection (for virtual interviews), formal business attire, and readiness at least 15 minutes ahead of schedule.\n\nWishing you the very best,\nTraining & Placement Cell\nUniversal AI University',
+    'Formal interview slot invitation with schedule, room/link, and preparation checklist.',
     ARRAY['student_name', 'company_name', 'drive_title', 'round_name', 'schedule_time', 'venue_or_link']
   ),
   (
     'Final Selection Confirmation',
-    'Selected! {{company_name}} — {{drive_title}}',
+    '[ConnectX Placements] Congratulations on Your Selection at {{company_name}}!',
     'offer_congrats',
     'selected',
-    'Congratulations {{student_name}}!\n\nYou have been selected by {{company_name}} for {{drive_title}}.\nPackage: {{offer_ctc}}.\nOur placement team will share offer formalities shortly.\n\nConnectX Placement Cell',
-    'Celebratory confirmation upon final selection.',
+    'Dear {{student_name}},\n\nHeartiest congratulations on behalf of the Training & Placement Cell, Universal AI University! We are proud to confirm that you have been selected by {{company_name}}.\n\nSelected Organization: {{company_name}}\nRecruitment Drive: {{drive_title}}\nCompensation Package: {{offer_ctc}}\n\nOur placement team is coordinating with {{company_name}} HR to release your formal offer letter on the ConnectX Portal shortly.\n\nWarm congratulations,\nTraining & Placement Cell\nUniversal AI University',
+    'Celebratory official selection confirmation from the Placement Cell.',
     ARRAY['student_name', 'company_name', 'drive_title', 'offer_ctc']
   ),
   (
     'Official Offer Released',
-    'Offer Released: {{company_name}} ({{offer_ctc}})',
+    '[ConnectX Placements] Action Required: Official Offer Letter Released — {{company_name}} ({{offer_ctc}})',
     'offer_congrats',
     'offer_released',
-    'Congratulations {{student_name}}!\n\n{{company_name}} has released your official offer for {{drive_title}} with CTC {{offer_ctc}}.\nPlease review and respond via the Student Portal.\n\nConnectX Placement Cell',
-    'Notifies student that an official placement offer is ready for response.',
+    'Dear {{student_name}},\n\nCongratulations! Your official employment offer from {{company_name}} has been uploaded and released for your review.\n\nOrganization: {{company_name}}\nDrive: {{drive_title}}\nCompensation Package: {{offer_ctc}}\n\nAction Required: Please sign in to the ConnectX Student Portal under Placement Offers to review the offer terms and record your formal Accept / Decline response within the stipulated institutional timeline.\n\nWarm regards,\nTraining & Placement Cell\nUniversal AI University',
+    'Notifies student when an official placement offer is released and awaiting acceptance.',
     ARRAY['student_name', 'company_name', 'drive_title', 'offer_ctc']
   ),
   (
     'Offer Accepted Acknowledgement',
-    'Offer Accepted: {{company_name}} — {{drive_title}}',
+    '[ConnectX Placements] Offer Acceptance Recorded: {{company_name}} — {{drive_title}}',
     'offer_congrats',
     'offer_accepted',
-    'Dear {{student_name}},\n\nWe have recorded your acceptance of the offer from {{company_name}} ({{drive_title}}, {{offer_ctc}}).\nCongratulations on your placement!\n\nConnectX Placement Cell',
-    'Confirms student offer acceptance and placement status update.',
+    'Dear {{student_name}},\n\nWe have officially recorded your acceptance of the placement offer extended by {{company_name}}.\n\nOrganization: {{company_name}}\nDrive: {{drive_title}}\nAccepted Package: {{offer_ctc}}\n\nYour placement record has been updated in accordance with University Placement Policy. Wishing you a rewarding career ahead!\n\nWarm congratulations,\nTraining & Placement Cell\nUniversal AI University',
+    'Formal acknowledgement when a student accepts a released placement offer.',
     ARRAY['student_name', 'company_name', 'drive_title', 'offer_ctc']
   ),
   (
     'Offer Declined Confirmation',
-    'Offer Declined Recorded: {{company_name}} — {{drive_title}}',
+    '[ConnectX Placements] Offer Decline Recorded: {{company_name}} — {{drive_title}}',
     'round_update',
     'offer_declined',
-    'Dear {{student_name}},\n\nYour decision to decline the offer from {{company_name}} ({{drive_title}}) has been recorded by the Placement Cell.\n\nConnectX Placement Cell',
-    'Records formal acknowledgement when a student declines an offer.',
+    'Dear {{student_name}},\n\nThis email confirms that your decision to decline the placement offer from {{company_name}} has been recorded in the ConnectX Placement Registry.\n\nOrganization: {{company_name}}\nDrive: {{drive_title}}\n\nPlease note that institutional placement policy rules regarding offer limits continue to apply for remaining campus drives. Reach out to the Placement Office if you require clarification.\n\nRegards,\nTraining & Placement Cell\nUniversal AI University',
+    'Records formal acknowledgement when a student declines a released offer.',
     ARRAY['student_name', 'company_name', 'drive_title']
   )
 ON CONFLICT (trigger_event) DO NOTHING;

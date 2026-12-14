@@ -1263,12 +1263,18 @@ calendarRouter.patch(
   asyncHandler(async (req, res) => {
     const Schema = z.object({
       title: z.string().min(2).optional(),
+      eventType: z
+        .enum(['pre_placement_talk', 'online_test', 'technical_interview', 'hr_interview', 'hackathon', 'deadline'])
+        .optional(),
+      driveId: z.string().uuid().nullable().optional(),
       date: z.string().optional(),
       startTime: z.string().optional(),
       endTime: z.string().optional(),
       locationOrLink: z.string().optional(),
       panelMembers: z.array(z.string()).optional(),
+      assignedStudentsCount: z.coerce.number().int().min(0).optional(),
       status: z.enum(['scheduled', 'completed', 'rescheduled', 'cancelled']).optional(),
+      rescheduleReason: z.string().max(400).optional(),
     });
     const parsed = Schema.safeParse(req.body);
     if (!parsed.success) throw badRequest('Invalid calendar event update');
@@ -1276,21 +1282,83 @@ calendarRouter.patch(
     const p = parsed.data;
     const patch: Record<string, unknown> = {};
     if (p.title !== undefined) patch.title = p.title.trim();
+    if (p.eventType !== undefined) patch.event_type = p.eventType;
+    if (p.driveId !== undefined) patch.drive_id = p.driveId;
     if (p.date !== undefined) patch.event_date = p.date;
     if (p.startTime !== undefined) patch.start_time = p.startTime;
     if (p.endTime !== undefined) patch.end_time = p.endTime;
-    if (p.locationOrLink !== undefined) patch.location_or_link = p.locationOrLink;
+    if (p.locationOrLink !== undefined) patch.location_or_link = p.locationOrLink.trim();
     if (p.panelMembers !== undefined) patch.panel_members = p.panelMembers;
+    if (p.assignedStudentsCount !== undefined) patch.assigned_students_count = p.assignedStudentsCount;
     if (p.status !== undefined) patch.status = p.status;
+
+    if (Object.keys(patch).length === 0) {
+      throw badRequest('No calendar fields provided for update');
+    }
 
     const { data, error } = await supabaseAdmin
       .from('calendar_events')
       .update(patch)
       .eq('id', String(req.params.id))
-      .select('*, placement_drives(id, companies(name))')
+      .select('*, placement_drives(id, title, companies(name))')
       .maybeSingle();
 
     if (error || !data) throw notFound('Calendar event not found');
+
+    if (p.status === 'rescheduled' && data.drive_id) {
+      const { data: apps } = await supabaseAdmin
+        .from('applications')
+        .select('id, student_id, students(user_profiles!students_user_id_fkey(email, full_name))')
+        .eq('drive_id', data.drive_id)
+        .in('status', ['shortlisted', 'in_process']);
+
+      const companyName = data.placement_drives?.companies?.name ?? 'Recruiting Partner';
+      const driveTitle = data.placement_drives?.title ?? data.title;
+      const newSlot = `${data.event_date} ${data.start_time} - ${data.end_time}`;
+
+      const notificationsToInsert = (apps ?? []).map((app: any) => ({
+        student_id: app.student_id,
+        title: `Rescheduled: ${data.title}`,
+        message: `${data.title} (${companyName}) has been rescheduled to ${newSlot} at ${data.location_or_link}.${p.rescheduleReason ? ` Note: ${p.rescheduleReason}` : ''}`,
+        category: 'Schedule Update',
+        drive_id: data.drive_id,
+      }));
+      if (notificationsToInsert.length > 0) {
+        await supabaseAdmin.from('student_notifications').insert(notificationsToInsert);
+      }
+
+      for (const app of apps ?? []) {
+        const up: any = (app as any).students?.user_profiles;
+        if (up?.email) {
+          await dispatchLifecycleEmail({
+            triggerEvent: 'round_scheduled',
+            recipientEmail: up.email,
+            recipientName: up.full_name,
+            companyName,
+            driveTitle,
+            roundName: `${data.title} (Rescheduled)`,
+            driveId: data.drive_id,
+            applicationId: app.id,
+            studentId: app.student_id,
+            variables: {
+              student_name: up.full_name,
+              company_name: companyName,
+              drive_title: driveTitle,
+              round_name: `${data.title} (Rescheduled)`,
+              schedule_time: newSlot,
+              venue_or_link: data.location_or_link,
+              remarks: p.rescheduleReason ?? 'Schedule updated by Placement Cell.',
+            },
+          });
+        }
+      }
+    }
+
+    await recordAuditLog(
+      req.user,
+      p.status === 'rescheduled' ? 'CALENDAR_EVENT_RESCHEDULED' : 'CALENDAR_EVENT_UPDATED',
+      `event:${data.title}`
+    );
     return sendSuccess(res, mapCalendarEvent(data));
   })
 );
@@ -1301,8 +1369,16 @@ calendarRouter.delete(
   requirePermission('calendar:write'),
   validateUuidParam('id'),
   asyncHandler(async (req, res) => {
+    const { data: existing } = await supabaseAdmin
+      .from('calendar_events')
+      .select('id, title')
+      .eq('id', String(req.params.id))
+      .maybeSingle();
     const { error } = await supabaseAdmin.from('calendar_events').delete().eq('id', String(req.params.id));
     if (error) throw badRequest(error.message);
+    if (existing) {
+      await recordAuditLog(req.user, 'CALENDAR_EVENT_DELETED', `event:${existing.title}`);
+    }
     return res.status(204).send();
   })
 );

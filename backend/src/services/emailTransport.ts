@@ -182,8 +182,61 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function wrapTextAsHtml(text: string): string {
-  return `<pre style="font-family:Inter,Arial,sans-serif;white-space:pre-wrap;line-height:1.5">${escapeHtml(text)}</pre>`;
+export function wrapTextAsHtml(text: string): string {
+  const blocks = text.trim().split(/\n{2,}/);
+  const renderedBlocks = blocks
+    .map((block) => {
+      const lines = block
+        .split('\n')
+        .map((line) => line.trimEnd())
+        .filter((line) => line.trim().length > 0);
+      if (lines.length === 0) return '';
+
+      const isKeyValueList =
+        lines.length >= 2 &&
+        lines.every((line) => /^[A-Za-z0-9 /&()-]{2,28}:\s+.+$/.test(line.trim()));
+
+      if (isKeyValueList) {
+        const rows = lines
+          .map((line) => {
+            const idx = line.indexOf(':');
+            const label = escapeHtml(line.slice(0, idx).trim());
+            const val = escapeHtml(line.slice(idx + 1).trim());
+            return `<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:600;color:#475569;width:36%;vertical-align:top;">${label}</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;vertical-align:top;">${val}</td></tr>`;
+          })
+          .join('');
+        return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:14px 0;border:1px solid #e2e8f0;border-radius:8px;border-collapse:collapse;background:#f8fafc;">${rows}</table>`;
+      }
+
+      const htmlLines = lines.map((line) => escapeHtml(line)).join('<br />');
+      return `<p style="margin:0 0 12px;font-size:14px;line-height:1.65;color:#1e293b;">${htmlLines}</p>`;
+    })
+    .filter(Boolean)
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:24px 12px;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;margin:0 auto;background:#ffffff;border:1px solid #dbe4f0;border-radius:12px;overflow:hidden;">
+    <tr>
+      <td style="background-color:#0b1f3a;background-image:linear-gradient(135deg,#0b1f3a 0%,#1d4ed8 100%);padding:20px 24px;color:#ffffff;">
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#bfdbfe;">Universal AI University</div>
+        <div style="margin-top:4px;font-size:18px;font-weight:700;color:#ffffff;">ConnectX Placement Cell</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px;">
+        ${renderedBlocks}
+      </td>
+    </tr>
+    <tr>
+      <td style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 24px;font-size:11px;line-height:1.5;color:#64748b;">
+        This is an automated placement communication from ConnectX Placement Portal &bull; Universal AI University. Please check your Student Portal for live schedule and round status updates.
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 }
 
 function sanitizeHeaderValue(value: string): string {

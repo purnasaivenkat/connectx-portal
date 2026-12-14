@@ -8,7 +8,7 @@ import {
   Calendar,
   ClipboardList,
   ExternalLink,
-  History,
+  Eye,
   Layers,
   MapPin,
   Plus,
@@ -22,6 +22,7 @@ import {
 import { RecruitmentStagesEditor } from '@/components/recruitment/RecruitmentStagesEditor';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader, PaginationBar } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
+import { useNotificationCenter } from '@/context/NotificationCenterContext';
 import {
   applicationsService,
   calendarService,
@@ -45,6 +46,7 @@ const PAGE_SIZE = 25;
 export function DriveSlotWorkspacePage() {
   const { driveId } = useParams<{ driveId: string }>();
   const { can } = useAuth();
+  const { notify: pushNotification } = useNotificationCenter();
 
   const [workspace, setWorkspace] = useState<DriveSlotWorkspace | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,6 +70,8 @@ export function DriveSlotWorkspacePage() {
   // Candidate progress modal
   const [editingCandidate, setEditingCandidate] = useState<CandidatePipelineItem | null>(null);
   const [historyCandidate, setHistoryCandidate] = useState<CandidatePipelineItem | null>(null);
+  const [detailCandidate, setDetailCandidate] = useState<CandidatePipelineItem | null>(null);
+  const [candidateModalError, setCandidateModalError] = useState<string | null>(null);
   const [updateForm, setUpdateForm] = useState({
     targetStageId: '',
     stageStatus: 'scheduled' as CandidateStageStatus,
@@ -116,6 +120,20 @@ export function DriveSlotWorkspacePage() {
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (!banner) return;
+    pushNotification({ title: 'Slot Workspace', message: banner, module: 'Placement Drives', variant: 'success' });
+    const t = window.setTimeout(() => setBanner(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [banner, pushNotification]);
+
+  useEffect(() => {
+    if (!error) return;
+    pushNotification({ title: 'Slot Workspace Error', message: error, module: 'Placement Drives', variant: 'error' });
+    const t = window.setTimeout(() => setError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [error, pushNotification]);
 
   const drive = workspace?.drive;
   const activeStages = useMemo(
@@ -230,6 +248,7 @@ export function DriveSlotWorkspacePage() {
   };
 
   const openUpdateCandidate = (item: CandidatePipelineItem) => {
+    setCandidateModalError(null);
     setEditingCandidate(item);
     setUpdateForm({
       targetStageId: item.currentStageId,
@@ -243,14 +262,27 @@ export function DriveSlotWorkspacePage() {
   const handleUpdateCandidate = async (e: FormEvent) => {
     e.preventDefault();
     if (!editingCandidate) return;
+    const rawScore = updateForm.score.trim();
+    const parsedScore = rawScore ? Number(rawScore) : undefined;
+    if (parsedScore !== undefined && (!Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > 100)) {
+      setCandidateModalError('Evaluation score must be a number between 0 and 100.');
+      return;
+    }
+    setCandidateModalError(null);
     setSavingCandidate(true);
     const stage = activeStages.find((s) => s.stageId === updateForm.targetStageId);
+    const scorePayload =
+      parsedScore !== undefined
+        ? Math.round(parsedScore)
+        : editingCandidate.score !== undefined
+          ? null
+          : undefined;
     try {
       await recruitmentService.advanceStage(editingCandidate.id, {
         targetStageId: updateForm.targetStageId,
         targetStageName: stage?.stageName ?? editingCandidate.currentStageName,
         stageStatus: updateForm.stageStatus,
-        score: updateForm.score ? Number(updateForm.score) : undefined,
+        score: scorePayload,
         interviewerNotes: updateForm.interviewerNotes.trim() || undefined,
         offerCtcLpa: updateForm.offerCtcLpa ? Number(updateForm.offerCtcLpa) : undefined,
       });
@@ -258,7 +290,9 @@ export function DriveSlotWorkspacePage() {
       setBanner('Candidate round progression updated and automated email processed.');
       await loadWorkspace();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update candidate progression');
+      const msg = err instanceof Error ? err.message : 'Failed to update candidate progression';
+      setCandidateModalError(msg);
+      setError(msg);
     } finally {
       setSavingCandidate(false);
     }
@@ -712,38 +746,32 @@ export function DriveSlotWorkspacePage() {
                       ) : (
                         colItems.map((cand) => {
                           const meta = CANDIDATE_STAGE_STATUS_META[cand.stageStatus];
-                          const matchedStudent = workspace?.eligibleStudents.find(
-                            (e) => e.student.id === cand.studentId
-                          );
                           return (
-                            <Card key={cand.id} className="p-3.5 shadow-xs">
+                            <Card key={cand.id} className="p-2.5 shadow-xs">
                               <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <p className="text-xs font-bold text-uai-navy">{cand.studentName}</p>
-                                  <p className="text-[11px] text-slate-500">
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-bold text-uai-navy">{cand.studentName}</p>
+                                  <p className="truncate text-[11px] text-slate-500">
                                     {cand.studentRollNumber} • {cand.studentBatch}
                                   </p>
                                 </div>
-                                <Badge variant={meta.variant}>{meta.label}</Badge>
+                                {cand.score !== undefined && (
+                                  <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-uai-royal">
+                                    {cand.score}/100
+                                  </span>
+                                )}
                               </div>
 
-                              {cand.score !== undefined && (
-                                <p className="mt-2 text-[11px] font-medium text-uai-royal">
-                                  Score: {cand.score}/100
-                                </p>
-                              )}
-                              {cand.interviewerNotes && (
-                                <p className="mt-1 line-clamp-2 text-[11px] text-slate-600">
-                                  {cand.interviewerNotes}
-                                </p>
-                              )}
-                              {cand.offerCtcLpa && (
-                                <p className="mt-1.5 inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-uai-royal">
-                                  <Award className="h-3 w-3" /> Offer: {cand.offerCtcLpa} LPA
-                                </p>
-                              )}
+                              <div className="mt-1.5 flex items-center justify-between gap-1.5">
+                                <Badge variant={meta.variant}>{meta.label}</Badge>
+                                {cand.offerCtcLpa && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-uai-royal">
+                                    <Award className="h-3 w-3" /> {cand.offerCtcLpa} LPA
+                                  </span>
+                                )}
+                              </div>
 
-                              <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-2.5">
+                              <div className="mt-2 flex items-center gap-1 border-t border-slate-100 pt-2">
                                 {can('recruitment:advance') && (
                                   <>
                                     {!['selected', 'rejected', 'offer_released', 'offer_accepted', 'offer_declined'].includes(
@@ -751,38 +779,35 @@ export function DriveSlotWorkspacePage() {
                                     ) && (
                                       <Button
                                         size="sm"
+                                        className="px-2 py-1 text-[11px]"
                                         disabled={busyId === cand.id}
                                         onClick={() => void handlePassAndAdvance(cand)}
+                                        title={idx >= 0 && idx + 1 < activeStages.length ? 'Pass & Advance to next round' : 'Select Final'}
                                       >
                                         <ArrowRight className="h-3 w-3" />{' '}
-                                        {idx >= 0 && idx + 1 < activeStages.length ? 'Pass & Advance' : 'Select Final'}
+                                        {idx >= 0 && idx + 1 < activeStages.length ? 'Pass' : 'Select'}
                                       </Button>
                                     )}
                                     <Button
                                       variant="outline"
                                       size="sm"
+                                      className="flex-1 py-1 text-[11px]"
                                       onClick={() => openUpdateCandidate(cand)}
                                     >
-                                      Update
+                                      Update Progress
                                     </Button>
                                   </>
                                 )}
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={() => setHistoryCandidate(cand)}
+                                  className="px-2 py-1"
+                                  onClick={() => setDetailCandidate(cand)}
+                                  title="View full candidate details, academic record & history"
+                                  aria-label={`View details for ${cand.studentName}`}
                                 >
-                                  <History className="h-3 w-3" /> History
+                                  <Eye className="h-3.5 w-3.5 text-uai-royal" />
                                 </Button>
-                                {matchedStudent && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setInspectedStudent(matchedStudent)}
-                                  >
-                                    Record
-                                  </Button>
-                                )}
                               </div>
                             </Card>
                           );
@@ -1123,6 +1148,11 @@ export function DriveSlotWorkspacePage() {
         subtitle={editingCandidate?.currentStageName}
       >
         <form onSubmit={(e) => void handleUpdateCandidate(e)} className="space-y-3 text-xs">
+          {candidateModalError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {candidateModalError}
+            </div>
+          )}
           <div>
             <label className="mb-1 block font-semibold text-slate-700">Target Round</label>
             <select
@@ -1162,6 +1192,8 @@ export function DriveSlotWorkspacePage() {
                 type="number"
                 min={0}
                 max={100}
+                step="any"
+                placeholder="Optional (0–100)"
                 value={updateForm.score}
                 onChange={(e) => setUpdateForm({ ...updateForm, score: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1231,6 +1263,146 @@ export function DriveSlotWorkspacePage() {
             ))}
           </div>
         )}
+      </Modal>
+
+      {/* FULL CANDIDATE DETAILS MODAL (EYE BUTTON) */}
+      <Modal
+        open={Boolean(detailCandidate)}
+        onClose={() => setDetailCandidate(null)}
+        title={detailCandidate ? detailCandidate.studentName : ''}
+        subtitle={
+          detailCandidate
+            ? `${detailCandidate.studentRollNumber} • ${detailCandidate.studentBatch} • ${drive.companyName}`
+            : ''
+        }
+        maxWidth="max-w-xl"
+      >
+        {detailCandidate && (() => {
+          const matched = workspace?.eligibleStudents.find(
+            (e) => e.student.id === detailCandidate.studentId
+          );
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-lg border border-uai-border bg-uai-canvas p-2.5">
+                  <p className="text-[10px] font-semibold uppercase text-slate-500">Current Round</p>
+                  <p className="mt-0.5 font-semibold text-uai-navy">{detailCandidate.currentStageName}</p>
+                </div>
+                <div className="rounded-lg border border-uai-border bg-uai-canvas p-2.5">
+                  <p className="text-[10px] font-semibold uppercase text-slate-500">Stage Status</p>
+                  <div className="mt-0.5">
+                    <Badge variant={CANDIDATE_STAGE_STATUS_META[detailCandidate.stageStatus].variant}>
+                      {CANDIDATE_STAGE_STATUS_META[detailCandidate.stageStatus].label}
+                    </Badge>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-uai-border bg-uai-canvas p-2.5">
+                  <p className="text-[10px] font-semibold uppercase text-slate-500">Eval Score</p>
+                  <p className="mt-0.5 font-semibold text-uai-royal">
+                    {detailCandidate.score !== undefined ? `${detailCandidate.score} / 100` : 'Not scored'}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-uai-border bg-uai-canvas p-2.5">
+                  <p className="text-[10px] font-semibold uppercase text-slate-500">
+                    {matched ? 'CGPA / Backlogs' : 'Overall Status'}
+                  </p>
+                  <p className="mt-0.5 font-semibold text-uai-navy">
+                    {matched
+                      ? `${matched.student.cgpa} CGPA • ${matched.student.activeBacklogs} BL`
+                      : detailCandidate.overallStatus.replace(/_/g, ' ')}
+                  </p>
+                </div>
+              </div>
+
+              {matched && (
+                <div className="rounded-xl border border-uai-border bg-white p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-uai-navy">{matched.student.branch}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {matched.student.email} • {matched.student.phone || 'Phone N/A'}
+                      </p>
+                    </div>
+                    {(() => {
+                      const docUrl = matched.resumeVersionUrl || matched.student.resumeUrl;
+                      if (!docUrl || !/^https?:\/\//i.test(docUrl)) return null;
+                      return (
+                        <a
+                          href={docUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md border border-uai-border px-2.5 py-1 text-[11px] font-semibold text-uai-royal hover:bg-blue-50"
+                        >
+                          <ExternalLink className="h-3 w-3" /> Resume PDF
+                        </a>
+                      );
+                    })()}
+                  </div>
+                  {matched.student.skills.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {matched.student.skills.map((sk) => (
+                        <Badge key={sk} variant="neutral">{sk}</Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {detailCandidate.interviewerNotes && (
+                <div className="rounded-xl border border-uai-border bg-slate-50 p-3">
+                  <p className="text-[11px] font-semibold text-slate-700">Interviewer Notes</p>
+                  <p className="mt-1 whitespace-pre-wrap text-slate-600">{detailCandidate.interviewerNotes}</p>
+                </div>
+              )}
+
+              <div>
+                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Stage History ({detailCandidate.stageHistory.length})
+                </p>
+                <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
+                  {detailCandidate.stageHistory.map((h) => (
+                    <div
+                      key={h.historyId}
+                      className="flex items-start justify-between rounded-lg border border-uai-border bg-uai-canvas p-2.5"
+                    >
+                      <div>
+                        <p className="font-bold text-uai-navy">{h.stageName}</p>
+                        <p className="text-slate-600">{h.feedback || 'Stage updated'}</p>
+                        <p className="mt-0.5 text-[10px] text-slate-400">
+                          {new Date(h.updatedAt).toLocaleString('en-IN')}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <Badge variant="info">{h.status.replace(/_/g, ' ')}</Badge>
+                        {h.score !== undefined && (
+                          <p className="mt-1 font-semibold text-uai-royal">{h.score}/100</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                <Button type="button" variant="outline" onClick={() => setDetailCandidate(null)}>
+                  Close
+                </Button>
+                {can('recruitment:advance') && (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      const target = detailCandidate;
+                      setDetailCandidate(null);
+                      openUpdateCandidate(target);
+                    }}
+                  >
+                    Update Progress <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
 
       {/* SCHEDULE SLOT EVENT MODAL */}

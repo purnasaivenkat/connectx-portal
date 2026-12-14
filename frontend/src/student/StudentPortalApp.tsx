@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   Award,
   Bell,
   BookOpen,
@@ -20,7 +21,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleHelp,
-  Download,
   ExternalLink,
   Eye,
   FileText,
@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { ConfirmModal, NotFoundPage, PdfPreviewModal, isSafeHttpPdfUrl } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
+import { useNotificationCenter } from '@/context/NotificationCenterContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
 import type {
   Achievement,
@@ -106,8 +107,9 @@ const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/opportunities', label: 'Opportunities & Hub', icon: BriefcaseBusiness },
   { to: '/calendar', label: 'Calendar & Alerts', icon: CalendarDays },
+  { to: '/notifications', label: 'Notifications', icon: Bell },
   { to: '/eligibility', label: 'Eligibility Checker', icon: ShieldCheck },
-  { to: '/preparation', label: 'Guidelines & Prep', icon: BookOpen },
+  { to: '/preparation', label: 'Placement Guidelines', icon: BookOpen },
 ];
 
 function Shell({ children }: { children: ReactNode }) {
@@ -117,6 +119,7 @@ function Shell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
   const { branding } = useSystemConfig();
   const { profile, notifications } = useStudentWorkspace();
+  const { unreadCount: sessionUnreadCount } = useNotificationCenter();
   const current =
     location.pathname === '/opportunities'
       ? 'Internships, Hackathons & Achievements'
@@ -124,7 +127,7 @@ function Shell({ children }: { children: ReactNode }) {
 
   const displayName = profile?.fullName || user?.fullName || 'Student';
   const branchText = profile?.branch || user?.department || 'Student Cohort';
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const unreadCount = notifications.filter((n) => !n.isRead).length + sessionUnreadCount;
   const initials = displayName
     .split(/\s+/)
     .filter(Boolean)
@@ -212,17 +215,33 @@ function Shell({ children }: { children: ReactNode }) {
 
       <main className="main">
         <header className="topbar">
-          <button
-            type="button"
-            className="icon-btn mobile-menu"
-            aria-label="Open navigation menu"
-            onClick={() => setOpen(true)}
-          >
-            <Menu size={20} />
-          </button>
-          <div>
-            <span className="eyebrow">Universal AI University</span>
-            <b className="crumb">/ {current}</b>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              className="icon-btn mobile-menu"
+              aria-label="Open navigation menu"
+              onClick={() => setOpen(true)}
+            >
+              <Menu size={20} />
+            </button>
+            {location.pathname !== '/' && (
+              <button
+                type="button"
+                className="back-pill"
+                aria-label="Go back"
+                onClick={() => {
+                  if (window.history.length > 1) navigate(-1);
+                  else navigate('/');
+                }}
+              >
+                <ArrowLeft size={14} />
+                <span>Back</span>
+              </button>
+            )}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <span className="eyebrow">Universal AI University</span>
+              <b className="crumb">/ {current}</b>
+            </div>
           </div>
           <div className="top-actions">
             <span className="status-dot">
@@ -232,7 +251,7 @@ function Shell({ children }: { children: ReactNode }) {
               type="button"
               className="icon-btn"
               aria-label="Notifications"
-              onClick={() => navigate('/calendar')}
+              onClick={() => navigate('/notifications')}
             >
               <Bell size={19} />
               {unreadCount > 0 && <i>{unreadCount}</i>}
@@ -637,7 +656,7 @@ function Dashboard() {
               <h2>Recent notifications</h2>
               <p>Real-time updates on your applications and rounds.</p>
             </div>
-            <NavLink to="/calendar" className="text-link">
+            <NavLink to="/notifications" className="text-link">
               See all <ChevronRight size={15} />
             </NavLink>
           </div>
@@ -695,6 +714,19 @@ function Opportunities() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [feedbackIsError, setFeedbackIsError] = useState(false);
+  const { notify: pushNotification } = useNotificationCenter();
+
+  useEffect(() => {
+    if (!feedback) return;
+    pushNotification({
+      title: feedbackIsError ? 'Application Notice' : 'Opportunities',
+      message: feedback,
+      module: 'Student Opportunities',
+      variant: feedbackIsError ? 'error' : 'success',
+    });
+    const t = window.setTimeout(() => setFeedback(''), 3000);
+    return () => window.clearTimeout(t);
+  }, [feedback, feedbackIsError, pushNotification]);
   const [previewPdf, setPreviewPdf] = useState<{ title: string; fileName?: string; url: string } | null>(null);
   const [confirmAction, setConfirmAction] = useState<
     | { kind: 'withdraw'; id: string; company: string }
@@ -943,16 +975,25 @@ function Opportunities() {
                       Eligibility note: {app.eligibilityFailReason}
                     </p>
                   )}
-                  {pipe?.stageHistory && pipe.stageHistory.length > 0 && (
-                    <div className="tag-row" style={{ marginTop: 10 }}>
-                      {pipe.stageHistory.map((h) => (
-                        <span className="tag" key={h.historyId}>
-                          {h.stageName}: {h.status.replace(/_/g, ' ')}
-                          {h.score !== undefined ? ` (${h.score}/100)` : ''}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  {pipe?.stageHistory && pipe.stageHistory.length > 0 && (() => {
+                    const seen = new Set<string>();
+                    const uniqueChips = pipe.stageHistory.filter((h) => {
+                      const sig = `${h.stageName}|${h.status}|${h.score ?? ''}`;
+                      if (seen.has(sig)) return false;
+                      seen.add(sig);
+                      return true;
+                    });
+                    return (
+                      <div className="tag-row" style={{ marginTop: 10 }}>
+                        {uniqueChips.map((h) => (
+                          <span className="tag" key={h.historyId}>
+                            {h.stageName}: {h.status.replace(/_/g, ' ')}
+                            {h.score !== undefined ? ` (${h.score}/100)` : ''}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   <div className="op-footer" style={{ marginTop: 12, flexWrap: 'wrap', gap: 10 }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
                       <small>
@@ -1442,9 +1483,22 @@ function AchievementsCarousel({ list }: { list: Achievement[] }) {
 
 function HackathonCardsGrid({ list }: { list: StudentHackathon[] }) {
   const { hackathonRegs, profile, reload } = useStudentWorkspace();
+  const { notify: pushNotification } = useNotificationCenter();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [isError, setIsError] = useState(false);
+
+  useEffect(() => {
+    if (!message) return;
+    pushNotification({
+      title: isError ? 'Hackathon Notice' : 'Hackathons',
+      message,
+      module: 'Hackathons',
+      variant: isError ? 'error' : 'success',
+    });
+    const t = window.setTimeout(() => setMessage(''), 3000);
+    return () => window.clearTimeout(t);
+  }, [message, isError, pushNotification]);
   const [teamDrafts, setTeamDrafts] = useState<Record<string, string>>({});
   const [trackDrafts, setTrackDrafts] = useState<Record<string, string>>({});
 
@@ -1760,6 +1814,7 @@ function Eligibility() {
 function Profile() {
   const { profile, setProfile, reload } = useStudentWorkspace();
   const { studentProfileFields } = useSystemConfig();
+  const { notify: pushNotification } = useNotificationCenter();
   const [form, setForm] = useState<StudentRecord | null>(profile);
   const [skillsInput, setSkillsInput] = useState(profile?.skills.join(', ') ?? '');
   const [customValues, setCustomValues] = useState<Record<string, string>>({});
@@ -1771,9 +1826,15 @@ function Profile() {
 
   useEffect(() => {
     if (!statusMsg) return;
-    const t = setTimeout(() => setStatusMsg(''), 3500);
+    pushNotification({
+      title: isError ? 'Profile Error' : 'Profile Updated',
+      message: statusMsg,
+      module: 'Student Profile',
+      variant: isError ? 'error' : 'success',
+    });
+    const t = setTimeout(() => setStatusMsg(''), 3000);
     return () => clearTimeout(t);
-  }, [statusMsg]);
+  }, [statusMsg, isError, pushNotification]);
 
   useEffect(() => {
     if (profile) {
@@ -1821,7 +1882,6 @@ function Profile() {
         ? {
             ...prev,
             [name]:
-              name === 'cgpa' ||
               name === 'activeBacklogs' ||
               name === 'tenthPercent' ||
               name === 'twelfthPercent' ||
@@ -1847,7 +1907,6 @@ function Profile() {
         section: form.section,
         degree: form.degree,
         university: form.university,
-        cgpa: Number(form.cgpa),
         activeBacklogs: Number(form.activeBacklogs),
         tenthPercent: Number(form.tenthPercent),
         twelfthPercent: Number(form.twelfthPercent),
@@ -1983,8 +2042,13 @@ function Profile() {
                   />
                 </label>
                 <label>
-                  CGPA
-                  <input name="cgpa" type="number" step="0.01" min="0" max="10" value={form.cgpa} onChange={handleField} />
+                  CGPA (Admin-Managed)
+                  <input
+                    value={form.cgpa}
+                    disabled
+                    title="CGPA is verified and updated exclusively by the Placement Cell Admin."
+                    style={{ backgroundColor: '#f1f5f9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label>
                   Active backlogs
@@ -2148,287 +2212,179 @@ function Profile() {
   );
 }
 
-const BENCHMARK_SKILLS = [
-  'Python',
-  'JavaScript',
-  'TypeScript',
-  'React',
-  'Node.js',
-  'SQL',
-  'Java',
-  'Data Structures',
-  'Machine Learning',
-  'Docker',
-  'AWS',
-  'Git',
-];
+function StudentNotifications() {
+  const { notifications, markRead } = useStudentWorkspace();
+  const { history, unreadCount: sessionUnread, markRead: markSessionRead, markAllRead: markAllSessionRead } =
+    useNotificationCenter();
+  const [filter, setFilter] = useState<'all' | 'unread'>('all');
 
-const PREP_TRACKS = [
-  {
-    id: 'dsa_arrays_graphs',
-    title: 'DSA & Competitive Coding Sprint',
-    focus: 'Arrays, Trees, Graphs, Dynamic Programming & Time Complexity',
-  },
-  {
-    id: 'sql_db_design',
-    title: 'SQL, DBMS & Schema Modeling',
-    focus: 'Joins, Window Functions, Indexing, Normalization & Transactions',
-  },
-  {
-    id: 'system_design_api',
-    title: 'System Design & REST / Microservices Architecture',
-    focus: 'Scalability, Caching, Auth JWT/RBAC & API Reliability Patterns',
-  },
-  {
-    id: 'resume_ats_audit',
-    title: 'ATS Resume Tailoring & Portfolio Review',
-    focus: 'Quantified Impact Bullets, GitHub READMEs & Role-Specific PDFs',
-  },
-  {
-    id: 'hr_star_mock',
-    title: 'Behavioral Interviews (STAR Method & GD)',
-    focus: 'Project Deep-Dives, Conflict Resolution & Salary Discussion Readiness',
-  },
-];
+  const combined = useMemo(() => {
+    const dbItems = notifications.map((n) => ({
+      id: n.id,
+      source: 'portal' as const,
+      title: n.title,
+      message: n.message,
+      category: n.category,
+      createdAt: n.createdAt,
+      isRead: n.isRead,
+    }));
+    const localItems = history.map((h) => ({
+      id: h.id,
+      source: 'session' as const,
+      title: h.title,
+      message: h.message,
+      category: h.module || 'Activity',
+      createdAt: h.createdAt,
+      isRead: h.read,
+    }));
+    return [...localItems, ...dbItems].sort((a, b) =>
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [notifications, history]);
 
-function Preparation() {
-  const { guidelines, profile, opportunities, setProfile } = useStudentWorkspace();
-  const [savingTrack, setSavingTrack] = useState(false);
-  const [previewGuideline, setPreviewGuideline] = useState<PlacementGuideline | null>(null);
-  const publishedGuidelines = useMemo(
-    () => guidelines.filter((g) => g.isPublishedToStudents),
-    [guidelines]
-  );
+  const unreadTotal = notifications.filter((n) => !n.isRead).length + sessionUnread;
+  const visible = filter === 'unread' ? combined.filter((n) => !n.isRead) : combined;
 
-  const studentSkills = profile?.skills ?? [];
-  const studentSkillsSet = new Set(studentSkills.map((s) => s.trim().toLowerCase()));
-
-  const marketBlob = opportunities
-    .map((o) => `${o.role} ${o.title} ${o.description ?? ''}`)
-    .join(' ')
-    .toLowerCase();
-
-  const demandedSkills = BENCHMARK_SKILLS.filter(
-    (skill) => marketBlob.includes(skill.toLowerCase()) || opportunities.length === 0
-  );
-  const matchedSkills = demandedSkills.filter((sk) => studentSkillsSet.has(sk.toLowerCase()));
-  const missingSkills = demandedSkills.filter((sk) => !studentSkillsSet.has(sk.toLowerCase()));
-
-  const rawProgress = (profile?.customFields as Record<string, unknown> | undefined)?.prepProgress;
-  const completedTracks: string[] = Array.isArray(rawProgress)
-    ? rawProgress.map((item) => String(item))
-    : [];
-
-  const profileReadyScore = profile
-    ? [
-        Boolean(profile.resumeStoragePath || profile.resumeUrl),
-        Number(profile.cgpa ?? 0) > 0,
-        studentSkills.length >= 3,
-        Number(profile.projectsCount ?? 0) >= 1,
-        Boolean(profile.githubUrl || profile.linkedinUrl),
-      ].filter(Boolean).length * 20
-    : 0;
-
-  const [trackError, setTrackError] = useState('');
-
-  const toggleTrack = async (trackId: string) => {
-    if (!profile || savingTrack) return;
-    setSavingTrack(true);
-    setTrackError('');
-    const next = completedTracks.includes(trackId)
-      ? completedTracks.filter((id) => id !== trackId)
-      : [...completedTracks, trackId];
-    try {
-      const updated = await updateStudentProfile({
-        customFields: {
-          ...(profile.customFields ?? {}),
-          prepProgress: next,
-        },
-      });
-      setProfile(updated);
-    } catch (err) {
-      setTrackError(err instanceof Error ? err.message : 'Unable to save prep track progress');
-    } finally {
-      setSavingTrack(false);
-    }
+  const handleMarkAll = async () => {
+    markAllSessionRead();
+    await Promise.all(notifications.filter((n) => !n.isRead).map((n) => markRead(n.id)));
   };
 
   return (
     <>
       <PageHeader
-        kicker="CAREER READINESS & POLICIES"
-        title="Placement Readiness, Skill-Gap & Policies"
-        description="Industry-aligned placement readiness index, live skill-gap signals against open drives, and official Placement Cell guidelines."
-      />
-
-      <div className="dashboard-grid" style={{ marginBottom: 22 }}>
-        <div className="card" style={{ padding: 20 }}>
-          <div className="card-head" style={{ marginBottom: 12 }}>
-            <div>
-              <h2>Placement Readiness &amp; Skill-Gap</h2>
-              <p>Live readiness score + demand signals matched against open campus slots.</p>
+        kicker="ALERTS & ACTIVITY"
+        title="Notifications History"
+        description="Complete archive of placement updates, eligibility invitations, interview alerts, and portal confirmations."
+        action={
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div className="segmented">
+              <button
+                type="button"
+                className={filter === 'all' ? 'selected' : ''}
+                onClick={() => setFilter('all')}
+              >
+                All ({combined.length})
+              </button>
+              <button
+                type="button"
+                className={filter === 'unread' ? 'selected' : ''}
+                onClick={() => setFilter('unread')}
+              >
+                Unread ({unreadTotal})
+              </button>
             </div>
-            <span className="tag green">{profileReadyScore}% Ready</span>
-          </div>
-          <div style={{ marginBottom: 14 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: '#0f172a', marginBottom: 6 }}>
-              Matched In-Demand Skills ({matchedSkills.length}/{demandedSkills.length})
-            </div>
-            <div className="tag-row">
-              {matchedSkills.length > 0 ? (
-                matchedSkills.map((s) => (
-                  <span key={s} className="tag green">
-                    ✓ {s}
-                  </span>
-                ))
-              ) : (
-                <span style={{ fontSize: 12, color: '#64748b' }}>
-                  Add verified skills on your Profile page to unlock slot matching.
-                </span>
-              )}
-            </div>
-          </div>
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 600, color: '#0f172a', marginBottom: 6 }}>
-              Recommended Upskilling Gaps ({missingSkills.length})
-            </div>
-            <div className="tag-row">
-              {missingSkills.slice(0, 8).map((s) => (
-                <span key={s} className="tag orange">
-                  + {s}
-                </span>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="card" style={{ padding: 20 }}>
-          <div className="card-head" style={{ marginBottom: 12 }}>
-            <div>
-              <h2>Career Academy Prep Tracks</h2>
-              <p>Saved directly to your Placement Profile ({completedTracks.length}/{PREP_TRACKS.length} done).</p>
-            </div>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {trackError && (
-              <small style={{ color: '#b91c1c', display: 'block' }}>{trackError}</small>
+            {unreadTotal > 0 && (
+              <StudentButton variant="outline" onClick={() => void handleMarkAll()}>
+                Mark all read
+              </StudentButton>
             )}
-            {PREP_TRACKS.map((track) => {
-              const checked = completedTracks.includes(track.id);
-              return (
-                <label
-                  key={track.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 10,
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    border: checked ? '1px solid #93C5FD' : '1px solid #e2e8f0',
-                    background: checked ? '#EFF6FF' : '#ffffff',
-                    cursor: savingTrack ? 'wait' : 'pointer',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={savingTrack}
-                    onChange={() => void toggleTrack(track.id)}
-                    style={{ marginTop: 3 }}
-                  />
-                  <div>
-                    <b style={{ fontSize: 13, color: '#0f172a', display: 'block' }}>{track.title}</b>
-                    <span style={{ fontSize: 12, color: '#64748b' }}>{track.focus}</span>
-                  </div>
-                </label>
-              );
-            })}
           </div>
-        </div>
-      </div>
-
-      {publishedGuidelines.length === 0 ? (
-        <Empty
-          title="No placement guidelines uploaded yet"
-          text="Official Placement Cell policies and guideline PDFs will appear here once published by Admin."
-        />
-      ) : (
-        <div className="list-stack">
-          {publishedGuidelines.map((g) => {
-            const hasSafePdf = isSafeHttpPdfUrl(g.attachmentUrl);
-            return (
-              <div className="card" key={g.id} style={{ padding: 20 }}>
-                <div className="op-title">
-                  <div>
-                    <b>{g.title}</b>
-                    <small>
-                      {g.category.replace(/_/g, ' ')} • {g.version} • Updated{' '}
-                      {new Date(g.updatedAt).toLocaleDateString('en-IN')}
-                    </small>
-                  </div>
-                  <span className="tag green">Published</span>
-                </div>
-                <p style={{ marginTop: 8 }}>{g.summary}</p>
-                <pre
-                  style={{
-                    whiteSpace: 'pre-wrap',
-                    fontFamily: 'inherit',
-                    fontSize: 13.5,
-                    color: '#334155',
-                    marginTop: 10,
-                  }}
-                >
-                  {g.content}
-                </pre>
-                {g.attachmentFileName && (
-                  <div
-                    style={{
-                      marginTop: 12,
-                      padding: '10px 12px',
-                      borderRadius: 10,
-                      background: '#EFF6FF',
-                      border: '1px solid #BFDBFE',
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                    }}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: '#1E3A8A' }}>
-                      <FileText size={15} /> {g.attachmentFileName}
-                    </span>
-                    {hasSafePdf && (
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <StudentButton onClick={() => setPreviewGuideline(g)}>
-                          <Eye size={14} /> View Guideline PDF
-                        </StudentButton>
-                        <a
-                          href={g.attachmentUrl}
-                          download={g.attachmentFileName}
-                          className="btn outline sm"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textDecoration: 'none' }}
-                        >
-                          <Download size={14} /> Download PDF
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      <PdfPreviewModal
-        open={Boolean(previewGuideline)}
-        onClose={() => setPreviewGuideline(null)}
-        title={previewGuideline?.title || 'Placement Guideline PDF'}
-        fileName={previewGuideline?.attachmentFileName}
-        url={previewGuideline?.attachmentUrl}
+        }
       />
+
+      <div className="card notification-card">
+        {visible.length === 0 ? (
+          <Empty
+            title="No notifications yet"
+            text="Eligibility invitations, round updates, and interview schedule alerts will remain stored here."
+          />
+        ) : (
+          visible.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`notification ${!item.isRead ? 'new' : ''}`}
+              onClick={() => {
+                if (item.source === 'portal') void markRead(item.id);
+                else markSessionRead(item.id);
+              }}
+            >
+              <div className="notification-icon opportunity">
+                <Bell size={16} />
+              </div>
+              <div>
+                <b>{item.title}</b>
+                <p>{item.message}</p>
+                <small>
+                  {new Date(item.createdAt).toLocaleString('en-IN')} • {item.category}
+                </small>
+              </div>
+            </button>
+          ))
+        )}
+      </div>
     </>
+  );
+}
+
+function Preparation() {
+  const { guidelines } = useStudentWorkspace();
+  const publishedGuidelines = useMemo(
+    () => guidelines.filter((g) => g.isPublishedToStudents),
+    [guidelines]
+  );
+  const activePdfGuidelines = useMemo(
+    () => publishedGuidelines.filter((g) => isSafeHttpPdfUrl(g.attachmentUrl)),
+    [publishedGuidelines]
+  );
+
+  if (publishedGuidelines.length === 0) {
+    return (
+      <Empty
+        title="No placement guidelines PDF uploaded yet"
+        text="Official Placement Cell policy guidelines will appear directly on this page once uploaded by Admin."
+      />
+    );
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {activePdfGuidelines.length > 0 ? (
+        activePdfGuidelines.map((g) => (
+          <div
+            key={g.id}
+            className="card"
+            style={{
+              padding: 0,
+              overflow: 'hidden',
+              borderRadius: 14,
+              border: '1px solid #dbe4f0',
+              background: '#f8fafc',
+            }}
+          >
+            <iframe
+              src={`${g.attachmentUrl}#toolbar=0&navpanes=0&scrollbar=1`}
+              title={g.title || 'Placement Guidelines PDF'}
+              style={{
+                display: 'block',
+                width: '100%',
+                height: 'calc(100vh - 150px)',
+                minHeight: 620,
+                border: 0,
+              }}
+            />
+          </div>
+        ))
+      ) : (
+        publishedGuidelines.map((g) => (
+          <div className="card" key={g.id} style={{ padding: 20 }}>
+            <pre
+              style={{
+                whiteSpace: 'pre-wrap',
+                fontFamily: 'inherit',
+                fontSize: 14,
+                lineHeight: 1.65,
+                color: '#1e293b',
+                margin: 0,
+              }}
+            >
+              {g.content || g.summary}
+            </pre>
+          </div>
+        ))
+      )}
+    </div>
   );
 }
 
@@ -2655,6 +2611,7 @@ export function StudentPortalApp() {
               <Route path="/login" element={<Navigate to="/" replace />} />
               <Route path="/opportunities" element={<Opportunities />} />
               <Route path="/calendar" element={<Calendar />} />
+              <Route path="/notifications" element={<StudentNotifications />} />
               <Route path="/hackathons" element={<Navigate to="/opportunities?tab=hackathons" replace />} />
               <Route path="/achievements" element={<Navigate to="/opportunities?tab=achievements" replace />} />
               <Route path="/eligibility" element={<Eligibility />} />

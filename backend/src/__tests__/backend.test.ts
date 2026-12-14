@@ -7,6 +7,7 @@ import { evaluateStudentEligibility } from '../services/eligibilityService.js';
 import {
   dispatchDailyDigestEmails,
   mapStageStatusToTrigger,
+  notifyEligibleStudentsOfNewDrive,
   renderEmailTemplate,
 } from '../services/notificationService.js';
 import { purgeExpiredHackathons } from '../modules/operations.routes.js';
@@ -1052,5 +1053,471 @@ describe('Security Hardening, Email Status & Eligibility Department Guards', () 
     expect(res.status).toBe(201);
     expect(res.body.data.logoUrl).toBe('https://cdn.example/portal-media/companies/stripe.png');
     expect(upsertCalls.some((c) => c.key === 'media_fallback_companies')).toBe(true);
+  });
+});
+
+describe('Recruitment Scores, Calendar Rescheduling & Executive Email HTML', () => {
+  it('accepts decimal evaluation scores (rounds cleanly) and allows clearing scores with null', async () => {
+    vi.spyOn(supabaseAuthClient.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'admin-1', email: 'admin@universalai.in' } as any },
+      error: null,
+    });
+    const pipelineUpdatePayloads: any[] = [];
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'admin-1',
+                  email: 'admin@universalai.in',
+                  full_name: 'TPO Admin',
+                  role: 'super_admin',
+                  is_active: true,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'recruitment_pipeline') {
+        const mockPipelineRow = {
+          id: '11111111-1111-1111-1111-111111111444',
+          application_id: '11111111-1111-1111-1111-111111111555',
+          current_stage_id: '11111111-1111-1111-1111-111111111666',
+          stage_status: 'scheduled',
+          overall_status: 'active',
+          score: 70,
+          applications: {
+            id: '11111111-1111-1111-1111-111111111555',
+            drive_id: '11111111-1111-1111-1111-111111111777',
+            student_id: '11111111-1111-1111-1111-111111111888',
+            placement_drives: { id: '11111111-1111-1111-1111-111111111777', title: 'SDE 1', companies: { name: 'NVIDIA' } },
+            students: {
+              id: '11111111-1111-1111-1111-111111111888',
+              roll_number: 'UAI01',
+              batch: '2023-2027',
+              user_profiles: { email: 'stu@universalai.in', full_name: 'Demo Student' },
+            },
+          },
+        };
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: mockPipelineRow, error: null }),
+              single: async () => ({ data: mockPipelineRow, error: null }),
+            }),
+          }),
+          update: (payload: any) => {
+            pipelineUpdatePayloads.push(payload);
+            return {
+              eq: () => Promise.resolve({ error: null }),
+            };
+          },
+        } as any;
+      }
+      if (table === 'recruitment_stages') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  stage_id: '11111111-1111-1111-1111-111111111666',
+                  drive_id: '11111111-1111-1111-1111-111111111777',
+                  stage_name: 'Technical Round',
+                  stage_type: 'technical_interview',
+                  stage_order: 2,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'candidate_stage_history') {
+        return {
+          insert: async () => ({ error: null }),
+          select: () => ({
+            eq: () => ({
+              order: async () => ({ data: [], error: null }),
+            }),
+            in: () => ({
+              order: async () => ({ data: [], error: null }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'applications') {
+        return { update: () => ({ eq: async () => ({ error: null }) }) } as any;
+      }
+      if (table === 'email_automation_rules' || table === 'email_templates' || table === 'system_settings') {
+        return {
+          select: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+          }),
+        } as any;
+      }
+      if (table === 'email_logs') {
+        return {
+          insert: (row: any) => ({
+            select: () => ({
+              single: async () => ({ data: { id: 'log-1', ...row }, error: null }),
+            }),
+          }),
+        } as any;
+      }
+      return { insert: async () => ({ error: null }) } as any;
+    });
+
+    const app = createApp();
+
+    const decimalRes = await request(app)
+      .patch('/api/v1/recruitment/pipeline/11111111-1111-1111-1111-111111111444/stage')
+      .set('Authorization', 'Bearer admin-jwt')
+      .send({
+        targetStageId: '11111111-1111-1111-1111-111111111666',
+        stageStatus: 'passed',
+        score: 87.5,
+      });
+    expect(decimalRes.status).toBe(200);
+    expect(pipelineUpdatePayloads[0].score).toBe(88);
+
+    const clearRes = await request(app)
+      .patch('/api/v1/recruitment/pipeline/11111111-1111-1111-1111-111111111444/stage')
+      .set('Authorization', 'Bearer admin-jwt')
+      .send({
+        targetStageId: '11111111-1111-1111-1111-111111111666',
+        stageStatus: 'in_progress',
+        score: null,
+      });
+    expect(clearRes.status).toBe(200);
+    expect(pipelineUpdatePayloads[1].score).toBeNull();
+
+    const invalidRes = await request(app)
+      .patch('/api/v1/recruitment/pipeline/11111111-1111-1111-1111-111111111444/stage')
+      .set('Authorization', 'Bearer admin-jwt')
+      .send({
+        targetStageId: '11111111-1111-1111-1111-111111111666',
+        stageStatus: 'passed',
+        score: 105,
+      });
+    expect(invalidRes.status).toBe(400);
+  });
+
+  it('persists full calendar reschedule updates, notifications, and audit logs', async () => {
+    vi.spyOn(supabaseAuthClient.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'admin-1', email: 'admin@universalai.in' } as any },
+      error: null,
+    });
+    const notificationsInserted: any[] = [];
+    const auditLogs: any[] = [];
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'admin-1',
+                  email: 'admin@universalai.in',
+                  full_name: 'TPO Admin',
+                  role: 'super_admin',
+                  is_active: true,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'calendar_events') {
+        return {
+          update: (patch: any) => ({
+            eq: () => ({
+              select: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: '11111111-1111-1111-1111-111111111999',
+                    title: patch.title ?? 'NVIDIA Panel',
+                    event_type: patch.event_type ?? 'technical_interview',
+                    drive_id: '11111111-1111-1111-1111-111111111777',
+                    event_date: patch.event_date,
+                    start_time: patch.start_time,
+                    end_time: patch.end_time,
+                    location_or_link: patch.location_or_link,
+                    panel_members: patch.panel_members ?? ['Dr. Rao'],
+                    assigned_students_count: patch.assigned_students_count ?? 12,
+                    status: patch.status,
+                    placement_drives: { id: '11111111-1111-1111-1111-111111111777', title: 'SDE 1', companies: { name: 'NVIDIA' } },
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'applications') {
+        return {
+          select: () => ({
+            eq: () => ({
+              in: async () => ({
+                data: [
+                  {
+                    id: 'app-1',
+                    student_id: 'stu-1',
+                    students: { user_profiles: { email: 'stu@universalai.in', full_name: 'Demo Student' } },
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'student_notifications') {
+        return {
+          insert: async (rows: any[]) => {
+            notificationsInserted.push(...rows);
+            return { error: null };
+          },
+        } as any;
+      }
+      if (table === 'audit_logs') {
+        return {
+          insert: async (row: any) => {
+            auditLogs.push(row);
+            return { error: null };
+          },
+        } as any;
+      }
+      if (table === 'email_logs') {
+        return {
+          insert: (row: any) => ({
+            select: () => ({
+              single: async () => ({ data: { id: 'log-2', ...row }, error: null }),
+            }),
+          }),
+        } as any;
+      }
+      return {
+        select: () => ({
+          eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+        }),
+        insert: async () => ({ error: null }),
+      } as any;
+    });
+
+    const app = createApp();
+    const res = await request(app)
+      .patch('/api/v1/calendar/events/11111111-1111-1111-1111-111111111999')
+      .set('Authorization', 'Bearer admin-jwt')
+      .send({
+        date: '2026-12-28',
+        startTime: '14:00',
+        endTime: '16:00',
+        locationOrLink: 'Seminar Hall B / Meet',
+        assignedStudentsCount: 15,
+        status: 'rescheduled',
+        rescheduleReason: 'Panel shifted to afternoon slot',
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('rescheduled');
+    expect(res.body.data.date).toBe('2026-12-28');
+    expect(res.body.data.assignedStudentsCount).toBe(15);
+    expect(notificationsInserted.length).toBe(1);
+    expect(notificationsInserted[0].title).toContain('Rescheduled');
+    expect(auditLogs.some((a) => a.action === 'CALENDAR_EVENT_RESCHEDULED')).toBe(true);
+  });
+
+  it('formats plain-text lifecycle emails into executive HTML tables and escapes HTML', () => {
+    const html = emailTransport.wrapTextAsHtml(
+      'Dear Aditi <script>alert(1)</script>,\n\nCompany: NVIDIA\nRole: AI Engineer\nDeadline: 2026-12-30\n\nBest wishes'
+    );
+    expect(html).toContain('ConnectX Placement Cell');
+    expect(html).toContain('<table');
+    expect(html).toContain('Company');
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  });
+
+  it('blocks students from modifying their own CGPA on PATCH /api/v1/students/me', async () => {
+    vi.spyOn(supabaseAuthClient.auth, 'getUser').mockResolvedValue({
+      data: { user: { id: 'stu-user-1', email: 'stu@universalai.in' } as any },
+      error: null,
+    });
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'stu-user-1',
+                  email: 'stu@universalai.in',
+                  full_name: 'Student One',
+                  role: 'student',
+                  is_active: true,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'students') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'stu-rec-1',
+                  user_id: 'stu-user-1',
+                  batch: '2023-2027',
+                  department: 'Computer Science & AI',
+                  branch: 'Computer Science & AI',
+                  cgpa: 7.5,
+                  verification_status: 'verified',
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      return {} as any;
+    });
+
+    const app = createApp();
+    const res = await request(app)
+      .patch('/api/v1/students/me')
+      .set('Authorization', 'Bearer stu-jwt')
+      .send({ cgpa: 9.8 });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('CGPA_ADMIN_LOCKED');
+  });
+
+  it('dispatches new_opportunity emails & portal notifications strictly to eligible students only', async () => {
+    const sentEmails: Array<{ to: string; subject: string }> = [];
+    const portalNotifications: Array<Record<string, any>> = [];
+    vi.spyOn(emailTransport, 'sendEmail').mockImplementation(async (input) => {
+      sentEmails.push({ to: input.to, subject: input.subject });
+      return { success: true, provider: 'log', messageId: 'msg-elig-1' };
+    });
+
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'placement_drives') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'drv-1',
+                  title: 'AI Engineer Opening',
+                  role_name: 'AI Engineer',
+                  drive_type: 'full_time',
+                  ctc_display: '18 LPA',
+                  application_deadline: '2026-12-30',
+                  status: 'open',
+                  min_cgpa: 8.0,
+                  max_backlogs: 0,
+                  allowed_batches: ['2023-2027'],
+                  target_department: 'ALL',
+                  allow_already_placed: false,
+                  companies: { name: 'NVIDIA' },
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'students') {
+        return {
+          select: async () => ({
+            data: [
+              {
+                id: 'stu-eligible',
+                batch: '2023-2027',
+                department: 'Computer Science & AI',
+                branch: 'Computer Science & AI',
+                cgpa: 8.8,
+                active_backlogs: 0,
+                placement_status: 'unplaced',
+                verification_status: 'verified',
+                user_profiles: { email: 'eligible@universalai.in', full_name: 'Eligible Student', is_active: true },
+              },
+              {
+                id: 'stu-ineligible',
+                batch: '2023-2027',
+                department: 'Computer Science & AI',
+                branch: 'Computer Science & AI',
+                cgpa: 6.4,
+                active_backlogs: 0,
+                placement_status: 'unplaced',
+                verification_status: 'verified',
+                user_profiles: { email: 'ineligible@universalai.in', full_name: 'Ineligible Student', is_active: true },
+              },
+            ],
+            error: null,
+          }),
+        } as any;
+      }
+      if (table === 'email_logs') {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: async () => ({ data: [], error: null }),
+            }),
+          }),
+          insert: (row: any) => ({
+            select: () => ({
+              single: async () => ({ data: { id: 'log-elig', ...row }, error: null }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'email_automation_rules' || table === 'email_templates') {
+        return {
+          select: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+          }),
+        } as any;
+      }
+      if (table === 'system_settings') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { value: { deliveryMode: 'hybrid', digestHour: 18, digestEnabled: true } },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'student_notifications') {
+        return {
+          insert: async (row: Record<string, any>) => {
+            portalNotifications.push(row);
+            return { error: null };
+          },
+        } as any;
+      }
+      return { insert: async () => ({ error: null }) } as any;
+    });
+
+    const notified = await notifyEligibleStudentsOfNewDrive('drv-1');
+    expect(notified).toBe(1);
+    expect(sentEmails).toHaveLength(1);
+    expect(sentEmails[0].to).toBe('eligible@universalai.in');
+    expect(portalNotifications).toHaveLength(1);
+    expect(portalNotifications[0].student_id).toBe('stu-eligible');
   });
 });

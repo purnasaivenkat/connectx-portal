@@ -323,11 +323,29 @@ class TestLiveSupabaseEndToEndFlow:
                 assert approve_res.status_code == 200
                 assert approve_res.json()["data"]["verificationStatus"] == "verified"
 
-            # 5. Update Student Profile academics (preserves Admin approval status)
+            # 5. CGPA is Admin-only (student cannot change CGPA; Admin sets CGPA, student updates non-CGPA fields)
+            cgpa_lock = requests.patch(
+                f"{API}/students/me",
+                headers=stu_hdr,
+                json={"cgpa": 8.75},
+                timeout=10,
+            )
+            assert cgpa_lock.status_code == 403
+            assert cgpa_lock.json()["code"] == "CGPA_ADMIN_LOCKED"
+
+            admin_cgpa = requests.patch(
+                f"{API}/students/{created_student_id}",
+                headers=admin_hdr,
+                json={"cgpa": 8.75},
+                timeout=10,
+            )
+            assert admin_cgpa.status_code == 200
+            assert admin_cgpa.json()["data"]["cgpa"] == 8.75
+
             prof_upd = requests.patch(
                 f"{API}/students/me",
                 headers=stu_hdr,
-                json={"cgpa": 8.75, "activeBacklogs": 0, "tenthPercent": 90, "twelfthPercent": 88},
+                json={"activeBacklogs": 0, "tenthPercent": 90, "twelfthPercent": 88},
                 timeout=10,
             )
             assert prof_upd.status_code == 200

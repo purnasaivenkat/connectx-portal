@@ -28,6 +28,7 @@ import type {
   PlacementDrive,
 } from '@/types';
 import { useAuth } from '@/context/AuthContext';
+import { useNotificationCenter } from '@/context/NotificationCenterContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
 import { drivesService, emailsService } from '@/services/api';
 import { formatDateTime } from '@/utils/formatters';
@@ -58,6 +59,7 @@ const PAGE_SIZE = 25;
 export function EmailAutomationPage() {
   const { user, can } = useAuth();
   const { batches } = useSystemConfig();
+  const { notify: pushNotification } = useNotificationCenter();
   const [activeTab, setActiveTab] = useState<ActiveTab>('rules');
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [rules, setRules] = useState<EmailAutomationRule[]>([]);
@@ -117,6 +119,20 @@ export function EmailAutomationPage() {
   }>({ deliveryMode: 'hybrid', digestHour: 18, digestEnabled: true });
   const [digestBanner, setDigestBanner] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!digestBanner) return;
+    pushNotification({ title: 'Email Automation', message: digestBanner, module: 'Emails', variant: 'info' });
+    const t = window.setTimeout(() => setDigestBanner(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [digestBanner, pushNotification]);
+
+  useEffect(() => {
+    if (!error) return;
+    pushNotification({ title: 'Email Automation Error', message: error, module: 'Emails', variant: 'error' });
+    const t = window.setTimeout(() => setError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [error, pushNotification]);
 
   const loadAll = async () => {
     try {
@@ -837,16 +853,16 @@ export function EmailAutomationPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-uai-border bg-slate-50/70 text-xs font-semibold uppercase tracking-wider text-uai-navy">
+              <table className="w-full table-auto text-left text-xs">
+                <thead className="border-b border-uai-border bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-uai-navy">
                   <tr>
-                    <th className="px-5 py-3">Trigger Event</th>
-                    <th className="px-4 py-3">Recipient</th>
-                    <th className="px-4 py-3">Company / Round</th>
-                    <th className="px-4 py-3">Subject</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Time</th>
-                    <th className="px-5 py-3 text-right">Actions</th>
+                    <th className="whitespace-nowrap px-3 py-3">Trigger Event</th>
+                    <th className="px-3 py-3">Recipient</th>
+                    <th className="px-3 py-3">Company / Round</th>
+                    <th className="px-3 py-3">Subject</th>
+                    <th className="whitespace-nowrap px-3 py-3">Status</th>
+                    <th className="whitespace-nowrap px-3 py-3">Time</th>
+                    <th className="whitespace-nowrap px-3 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -855,30 +871,30 @@ export function EmailAutomationPage() {
                     const stMeta = getLogStatusMeta(log.status);
                     return (
                       <tr key={log.id} className="hover:bg-uai-royal-tint/20">
-                        <td className="px-5 py-3">
+                        <td className="whitespace-nowrap px-3 py-2.5">
                           <Badge variant={evMeta.badgeVariant}>{evMeta.label}</Badge>
                         </td>
-                        <td className="px-4 py-3">
-                          <p className="font-semibold text-uai-navy">{log.recipientName}</p>
-                          <p className="text-xs text-slate-500">{log.recipientEmail}</p>
+                        <td className="max-w-[175px] px-3 py-2.5">
+                          <p className="truncate font-semibold text-uai-navy">{log.recipientName}</p>
+                          <p className="truncate text-[11px] text-slate-500">{log.recipientEmail}</p>
                         </td>
-                        <td className="px-4 py-3 text-xs">
-                          <p className="font-medium text-uai-navy">{log.companyName}</p>
-                          <p className="text-slate-500">{log.roundName ?? log.driveTitle}</p>
+                        <td className="max-w-[165px] px-3 py-2.5">
+                          <p className="truncate font-medium text-uai-navy">{log.companyName}</p>
+                          <p className="truncate text-[11px] text-slate-500">{log.roundName ?? log.driveTitle}</p>
                         </td>
-                        <td className="max-w-xs truncate px-4 py-3 text-xs text-slate-700" title={log.subject}>
+                        <td className="max-w-[190px] 2xl:max-w-[280px] truncate px-3 py-2.5 text-slate-700" title={log.subject}>
                           {log.subject}
                           {log.errorMessage && (
                             <p className="truncate text-[10px] text-rose-600">{log.errorMessage}</p>
                           )}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="whitespace-nowrap px-3 py-2.5">
                           <Badge variant={stMeta.variant}>{stMeta.label}</Badge>
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-500">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">
                           {formatDateTime(log.createdAt)}
                         </td>
-                        <td className="px-5 py-3 text-right">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right">
                           <div className="inline-flex items-center gap-1.5">
                             <Button
                               variant="ghost"
@@ -1127,7 +1143,7 @@ export function EmailAutomationPage() {
         onClose={() => setPreviewPayload(null)}
         title={previewPayload?.title ?? 'Email Preview'}
         subtitle={previewPayload?.meta}
-        maxWidth="max-w-xl"
+        maxWidth="max-w-3xl"
       >
         {previewPayload && (
           <div className="space-y-3 text-sm">
@@ -1156,7 +1172,7 @@ export function EmailAutomationPage() {
         }}
         title={editingTemplateId ? 'Edit Notification Template' : 'Create Notification Template'}
         subtitle="Use dynamic placeholders to personalize automated stage and campaign emails."
-        maxWidth="max-w-2xl"
+        maxWidth="max-w-3xl"
       >
         <form onSubmit={handleCreateTemplate} className="space-y-3.5 text-sm">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

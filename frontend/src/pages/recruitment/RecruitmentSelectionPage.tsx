@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
-  Award,
+  Briefcase,
   CheckCircle2,
+  Eye,
   GitMerge,
   History,
-  Layers,
   Plus,
   Search,
   Settings2,
@@ -48,15 +49,20 @@ export function RecruitmentSelectionPage() {
 
   // Aggregate view filters
   const [search, setSearch] = useState('');
+  const [driveSearch, setDriveSearch] = useState('');
+  const [showAllTable, setShowAllTable] = useState(false);
   const [statusFilter, setStatusFilter] = useState<OverallSelectionStatus | 'ALL'>('ALL');
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 25;
   const [saving, setSaving] = useState(false);
+  const [quickBusyId, setQuickBusyId] = useState<string | null>(null);
 
   // Modals
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<CandidatePipelineItem | null>(null);
   const [historyCandidate, setHistoryCandidate] = useState<CandidatePipelineItem | null>(null);
+  const [detailCandidate, setDetailCandidate] = useState<CandidatePipelineItem | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [configOpen, setConfigOpen] = useState(false);
   const [draftStages, setDraftStages] = useState<RecruitmentStage[]>([]);
   const [savingStages, setSavingStages] = useState(false);
@@ -165,8 +171,14 @@ export function RecruitmentSelectionPage() {
       drive.recruitmentStages[0];
     if (!stage) return;
 
-    const parsedScore = addForm.score.trim() ? Number(addForm.score) : undefined;
+    const rawScore = addForm.score.trim();
+    const parsedScore = rawScore ? Number(rawScore) : undefined;
+    if (parsedScore !== undefined && (!Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > 100)) {
+      setModalError('Evaluation score must be a number between 0 and 100.');
+      return;
+    }
     setError(null);
+    setModalError(null);
     setSaving(true);
     try {
       const created = await recruitmentService.addCandidate({
@@ -179,19 +191,22 @@ export function RecruitmentSelectionPage() {
         currentStageId: stage.stageId,
         currentStageName: stage.stageName,
         stageStatus: addForm.stageStatus,
-        score: parsedScore !== undefined && Number.isFinite(parsedScore) ? parsedScore : undefined,
+        score: parsedScore !== undefined ? Math.round(parsedScore) : undefined,
         interviewerNotes: addForm.interviewerNotes.trim() || undefined,
       });
       setPipeline((prev) => [created, ...prev]);
       setAddOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add candidate to pipeline');
+      const msg = err instanceof Error ? err.message : 'Failed to add candidate to pipeline';
+      setModalError(msg);
+      setError(msg);
     } finally {
       setSaving(false);
     }
   };
 
   const openUpdateModal = (item: CandidatePipelineItem) => {
+    setModalError(null);
     setEditing(item);
     setProgressForm({
       targetStageId: item.currentStageId,
@@ -222,6 +237,13 @@ export function RecruitmentSelectionPage() {
   const handleSaveProgress = async (e: FormEvent) => {
     e.preventDefault();
     if (!editing || saving) return;
+    const rawScore = progressForm.score.trim();
+    const parsedScore = rawScore ? Number(rawScore) : undefined;
+    if (parsedScore !== undefined && (!Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > 100)) {
+      setModalError('Evaluation score must be a number between 0 and 100.');
+      return;
+    }
+    setModalError(null);
     setSaving(true);
     const targetStage =
       editingDriveStages.find((s) => s.stageId === progressForm.targetStageId) ??
@@ -232,20 +254,27 @@ export function RecruitmentSelectionPage() {
       progressForm.stageStatus
     );
 
-    const parsedScore = progressForm.score.trim() ? Number(progressForm.score) : undefined;
+    const scorePayload =
+      parsedScore !== undefined
+        ? Math.round(parsedScore)
+        : editing.score !== undefined
+          ? null
+          : undefined;
     try {
       const updated = await recruitmentService.advanceStage(editing.id, {
         targetStageId,
         targetStageName,
         stageStatus: progressForm.stageStatus,
-        score: parsedScore !== undefined && Number.isFinite(parsedScore) ? parsedScore : undefined,
+        score: scorePayload,
         interviewerNotes: progressForm.interviewerNotes,
         offerCtcLpa: isOfferUpdate && progressForm.offerCtcLpa > 0 ? progressForm.offerCtcLpa : undefined,
       });
       setPipeline((prev) => prev.map((p) => (p.id === editing.id ? updated : p)));
       setEditing(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save candidate progress');
+      const msg = err instanceof Error ? err.message : 'Failed to save candidate progress';
+      setModalError(msg);
+      setError(msg);
     } finally {
       setSaving(false);
     }
@@ -253,15 +282,27 @@ export function RecruitmentSelectionPage() {
 
   const handlePassAndAdvance = async () => {
     if (!editing || !nextSequentialStage || saving) return;
+    const rawScore = progressForm.score.trim();
+    const parsedScore = rawScore ? Number(rawScore) : undefined;
+    if (parsedScore !== undefined && (!Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > 100)) {
+      setModalError('Evaluation score must be a number between 0 and 100.');
+      return;
+    }
+    setModalError(null);
     setSaving(true);
-    const parsedScore = progressForm.score.trim() ? Number(progressForm.score) : undefined;
+    const scorePayload =
+      parsedScore !== undefined
+        ? Math.round(parsedScore)
+        : editing.score !== undefined
+          ? null
+          : undefined;
     try {
       const updated = await recruitmentService.advanceStage(editing.id, {
         targetStageId: nextSequentialStage.stageId,
         targetStageName: nextSequentialStage.stageName,
         stageStatus:
           nextSequentialStage.stageType === 'offer_released' ? 'offer_released' : 'scheduled',
-        score: parsedScore !== undefined && Number.isFinite(parsedScore) ? parsedScore : undefined,
+        score: scorePayload,
         interviewerNotes: progressForm.interviewerNotes,
         offerCtcLpa:
           nextSequentialStage.stageType === 'offer_released' && progressForm.offerCtcLpa > 0
@@ -271,9 +312,45 @@ export function RecruitmentSelectionPage() {
       setPipeline((prev) => prev.map((p) => (p.id === editing.id ? updated : p)));
       setEditing(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to advance candidate');
+      const msg = err instanceof Error ? err.message : 'Failed to advance candidate';
+      setModalError(msg);
+      setError(msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleQuickPass = async (cand: CandidatePipelineItem) => {
+    if (quickBusyId || saving) return;
+    const drive = drives.find((d) => d.id === cand.driveId);
+    if (!drive) return;
+    const ordered = drive.recruitmentStages
+      .filter((s) => s.isActive)
+      .slice()
+      .sort((a, b) => a.stageOrder - b.stageOrder);
+    const idx = ordered.findIndex((s) => s.stageId === cand.currentStageId);
+    const nextStage = idx >= 0 && idx + 1 < ordered.length ? ordered[idx + 1] : null;
+    const finalStage = ordered[ordered.length - 1] ?? null;
+
+    setQuickBusyId(cand.id);
+    setError(null);
+    try {
+      const updated = nextStage
+        ? await recruitmentService.advanceStage(cand.id, {
+            targetStageId: nextStage.stageId,
+            targetStageName: nextStage.stageName,
+            stageStatus: nextStage.stageType === 'offer_released' ? 'offer_released' : 'scheduled',
+          })
+        : await recruitmentService.advanceStage(cand.id, {
+            targetStageId: finalStage?.stageId ?? cand.currentStageId,
+            targetStageName: finalStage?.stageName ?? cand.currentStageName,
+            stageStatus: 'selected',
+          });
+      setPipeline((prev) => prev.map((p) => (p.id === cand.id ? updated : p)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to advance candidate');
+    } finally {
+      setQuickBusyId(null);
     }
   };
 
@@ -394,13 +471,27 @@ export function RecruitmentSelectionPage() {
           {/* Drive Pipeline Summary Bar */}
           <Card className="p-4">
             <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setDriveFilter('ALL')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-uai-navy hover:bg-slate-50 cursor-pointer"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" /> All Drives
+                  </button>
+                  {selectedDrive.companyLogoUrl && (
+                    <img
+                      src={selectedDrive.companyLogoUrl}
+                      alt={`${selectedDrive.companyName} logo`}
+                      className="h-7 w-7 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                    />
+                  )}
                   <span className="text-base font-bold text-uai-navy">{selectedDrive.companyName}</span>
                   <span className="text-sm text-slate-600">— {selectedDrive.title}</span>
                   <Badge variant="info">{activeDriveStages.length} Active Rounds</Badge>
                 </div>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="text-xs text-slate-500">
                   {activeDriveStages.map((s) => `${s.stageOrder}. ${s.stageName}`).join('  →  ')}
                 </p>
               </div>
@@ -450,7 +541,7 @@ export function RecruitmentSelectionPage() {
             />
           ) : (
             <div className="flex gap-4 overflow-x-auto pb-4">
-              {activeDriveStages.map((stage) => {
+              {activeDriveStages.map((stage, stageIndex) => {
                 // Only active (non-rejected/failed/declined) candidates appear as active in round columns
                 const stageCandidates = activeDriveCandidates.filter(
                   (c) => c.currentStageId === stage.stageId
@@ -458,6 +549,7 @@ export function RecruitmentSelectionPage() {
                 const stageEliminatedCount = eliminatedCandidates.filter(
                   (c) => c.currentStageId === stage.stageId
                 ).length;
+                const hasNextStage = stageIndex + 1 < activeDriveStages.length;
 
                 return (
                   <div
@@ -493,61 +585,72 @@ export function RecruitmentSelectionPage() {
                         stageCandidates.map((cand) => {
                           const statusMeta = CANDIDATE_STAGE_STATUS_META[cand.stageStatus];
                           return (
-                            <Card key={cand.id} className="p-3.5">
+                            <Card key={cand.id} className="p-2.5">
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
-                                  <p className="truncate text-sm font-semibold text-uai-navy">
+                                  <p className="truncate text-[13px] font-semibold text-uai-navy">
                                     {cand.studentName}
                                   </p>
-                                  <p className="text-[11px] text-slate-500">
-                                    {cand.studentRollNumber} • Batch {cand.studentBatch}
+                                  <p className="truncate text-[11px] text-slate-500">
+                                    {cand.studentRollNumber} • {cand.studentBatch}
                                   </p>
                                 </div>
                                 {cand.score !== undefined && (
-                                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-uai-green-tint px-1.5 py-0.5 text-[11px] font-semibold text-uai-green-dark">
-                                    <Star className="h-3 w-3 fill-uai-green text-uai-green" />
+                                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-uai-royal">
+                                    <Star className="h-2.5 w-2.5 fill-uai-royal text-uai-royal" />
                                     {cand.score}
                                   </span>
                                 )}
                               </div>
 
-                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              <div className="mt-1.5 flex items-center justify-between gap-1.5">
                                 <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
-                                <span className="text-[11px] font-medium text-uai-royal">
-                                  {cand.companyName}
-                                </span>
+                                {cand.offerCtcLpa ? (
+                                  <span className="text-[11px] font-semibold text-uai-green-dark">
+                                    {cand.offerCtcLpa} LPA
+                                  </span>
+                                ) : (
+                                  <span className="truncate text-[11px] text-slate-400">
+                                    {cand.companyName}
+                                  </span>
+                                )}
                               </div>
 
-                              {cand.interviewerNotes && (
-                                <p className="mt-2 line-clamp-2 rounded bg-slate-50 p-2 text-[11px] text-slate-600">
-                                  {cand.interviewerNotes}
-                                </p>
-                              )}
-
-                              {cand.offerCtcLpa && (
-                                <div className="mt-2 flex items-center gap-1 text-xs font-semibold text-uai-green-dark">
-                                  <Award className="h-3.5 w-3.5" /> Offer: {cand.offerCtcLpa} LPA
-                                </div>
-                              )}
-
-                              <div className="mt-3 flex items-center gap-1.5 border-t border-slate-100 pt-2.5">
+                              <div className="mt-2 flex items-center gap-1 border-t border-slate-100 pt-2">
                                 {can('recruitment:advance') && (
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    className="flex-1"
-                                    onClick={() => openUpdateModal(cand)}
-                                  >
-                                    Update Progress <ArrowRight className="h-3.5 w-3.5" />
-                                  </Button>
+                                  <>
+                                    {!['selected', 'rejected', 'offer_released', 'offer_accepted', 'offer_declined'].includes(
+                                      cand.overallStatus
+                                    ) && (
+                                      <Button
+                                        size="sm"
+                                        className="px-2 py-1 text-[11px]"
+                                        disabled={quickBusyId === cand.id}
+                                        onClick={() => void handleQuickPass(cand)}
+                                        title={hasNextStage ? 'Pass & advance to next round' : 'Mark final selected'}
+                                      >
+                                        {hasNextStage ? 'Pass →' : 'Select'}
+                                      </Button>
+                                    )}
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      className="flex-1 py-1 text-[11px]"
+                                      onClick={() => openUpdateModal(cand)}
+                                    >
+                                      Update Progress
+                                    </Button>
+                                  </>
                                 )}
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={() => setHistoryCandidate(cand)}
-                                  title="View stage history"
+                                  className="px-2 py-1"
+                                  onClick={() => setDetailCandidate(cand)}
+                                  title="View full candidate details & history"
+                                  aria-label={`View details for ${cand.studentName}`}
                                 >
-                                  <History className="h-3.5 w-3.5" />
+                                  <Eye className="h-3.5 w-3.5 text-uai-royal" />
                                 </Button>
                               </div>
                             </Card>
@@ -647,18 +750,52 @@ export function RecruitmentSelectionPage() {
             />
           </div>
 
-          {/* Per-Drive Configured Pipelines Overview */}
-          <Card>
-            <CardHeader
-              title="Company-Specific Drive Pipelines"
-              subtitle="Each drive maintains its own ordered rounds. Select a drive to open its dynamic stage board."
-              action={<Badge variant="neutral">{drives.length} drives</Badge>}
-            />
-            <div className="divide-y divide-slate-100">
-              {drives.map((drive) => {
+          {/* Per-Drive Configured Pipelines Overview — Drive-Card Style */}
+          <Card className="p-4">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div className="relative flex-1 max-w-md">
+                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                <input
+                  type="search"
+                  value={driveSearch}
+                  onChange={(e) => setDriveSearch(e.target.value)}
+                  placeholder="Search company or drive role..."
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm focus:border-uai-royal focus:outline-none"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowAllTable((v) => !v)}
+              >
+                <Users className="h-3.5 w-3.5" />
+                {showAllTable ? 'Hide All-Candidate Table' : 'View Cross-Drive Table'}
+              </Button>
+            </div>
+          </Card>
+
+          <div className="space-y-4">
+            {drives
+              .filter((d) => {
+                const q = driveSearch.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  d.companyName.toLowerCase().includes(q) ||
+                  d.title.toLowerCase().includes(q) ||
+                  d.roleName.toLowerCase().includes(q)
+                );
+              })
+              .map((drive) => {
                 const driveItems = pipeline.filter((p) => p.driveId === drive.id);
                 const driveActive = driveItems.filter(
                   (c) => !isEliminatedStatus(c.overallStatus) && !isEliminatedStatus(c.stageStatus)
+                );
+                const driveSelected = driveItems.filter((c) =>
+                  ['selected', 'offer_released', 'offer_accepted'].includes(c.overallStatus)
+                );
+                const driveEliminated = driveItems.filter(
+                  (c) => isEliminatedStatus(c.overallStatus) || isEliminatedStatus(c.stageStatus)
                 );
                 const orderedStages = drive.recruitmentStages
                   .filter((s) => s.isActive)
@@ -666,52 +803,82 @@ export function RecruitmentSelectionPage() {
                   .sort((a, b) => a.stageOrder - b.stageOrder);
 
                 return (
-                  <div
-                    key={drive.id}
-                    className="flex flex-col justify-between gap-4 px-5 py-4 lg:flex-row lg:items-center"
-                  >
-                    <div className="min-w-0 space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Layers className="h-4 w-4 text-uai-royal" />
-                        <span className="text-sm font-bold text-uai-navy">{drive.companyName}</span>
-                        <span className="text-xs text-slate-600">— {drive.title}</span>
-                        <Badge variant="info">{orderedStages.length} rounds</Badge>
-                        <Badge variant="success">{driveActive.length} active</Badge>
+                  <Card key={drive.id} className="p-5 transition hover:border-uai-royal/40">
+                    <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
+                      <div className="min-w-0 space-y-2.5">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          {drive.companyLogoUrl ? (
+                            <img
+                              src={drive.companyLogoUrl}
+                              alt={`${drive.companyName} logo`}
+                              className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                            />
+                          ) : (
+                            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-uai-royal-tint text-uai-royal">
+                              <Briefcase className="h-4 w-4" />
+                            </div>
+                          )}
+                          <span className="text-base font-bold text-uai-navy">{drive.companyName}</span>
+                          <span className="text-sm font-medium text-slate-600">— {drive.title}</span>
+                          <Badge variant="info">{drive.ctcDisplay}</Badge>
+                          <Badge variant="neutral">{orderedStages.length} Rounds</Badge>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {orderedStages.map((stg) => {
+                            const cnt = driveActive.filter((c) => c.currentStageId === stg.stageId).length;
+                            return (
+                              <span
+                                key={stg.stageId}
+                                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${
+                                  cnt > 0
+                                    ? 'border-uai-royal/30 bg-uai-royal-tint/45 text-uai-navy'
+                                    : 'border-uai-border bg-white text-slate-600'
+                                }`}
+                              >
+                                <span className="font-semibold">
+                                  {stg.stageOrder}. {stg.stageName}
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                    cnt > 0 ? 'bg-uai-royal text-white' : 'bg-slate-100 text-slate-500'
+                                  }`}
+                                >
+                                  {cnt}
+                                </span>
+                              </span>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {orderedStages.map((stg) => {
-                          const cnt = driveActive.filter((c) => c.currentStageId === stg.stageId).length;
-                          return (
-                            <span
-                              key={stg.stageId}
-                              className="inline-flex items-center gap-1 rounded-md border border-uai-border bg-white px-2 py-0.5 text-[11px]"
-                            >
-                              <span className="font-semibold text-uai-navy">
-                                {stg.stageOrder}. {stg.stageName}
-                              </span>
-                              <span className="rounded bg-uai-royal-tint px-1.5 text-[10px] font-bold text-uai-royal">
-                                {cnt}
-                              </span>
-                            </span>
-                          );
-                        })}
+
+                      <div className="flex shrink-0 flex-col items-start gap-3 lg:items-end">
+                        <div className="flex gap-5 rounded-xl border border-uai-border bg-white px-4 py-2 text-center">
+                          <div>
+                            <p className="text-base font-bold text-uai-royal">{driveActive.length}</p>
+                            <p className="text-[11px] text-slate-500">Active</p>
+                          </div>
+                          <div>
+                            <p className="text-base font-bold text-uai-green-dark">{driveSelected.length}</p>
+                            <p className="text-[11px] text-slate-500">Selected</p>
+                          </div>
+                          <div>
+                            <p className="text-base font-bold text-rose-600">{driveEliminated.length}</p>
+                            <p className="text-[11px] text-slate-500">Eliminated</p>
+                          </div>
+                        </div>
+                        <Button size="sm" onClick={() => setDriveFilter(drive.id)}>
+                          Manage Round Pipeline <ArrowRight className="h-3.5 w-3.5" />
+                        </Button>
                       </div>
                     </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="shrink-0"
-                      onClick={() => setDriveFilter(drive.id)}
-                    >
-                      Open Drive Pipeline <ArrowRight className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
+                  </Card>
                 );
               })}
-            </div>
-          </Card>
+          </div>
 
-          {/* Cross-Drive Candidate Progress Table */}
+          {/* Optional Cross-Drive Candidate Progress Table (collapsed by default) */}
+          {showAllTable && (
           <Card className="overflow-hidden">
             <CardHeader
               title="All Candidates Progress Tracker"
@@ -834,6 +1001,7 @@ export function RecruitmentSelectionPage() {
             </>
             )}
           </Card>
+          )}
         </div>
       )}
 
@@ -847,6 +1015,11 @@ export function RecruitmentSelectionPage() {
         subtitle="Selects the initial round from the drive's configured recruitment stages."
       >
         <form onSubmit={handleAddCandidate} className="space-y-3.5 text-sm">
+          {modalError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {modalError}
+            </div>
+          )}
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Placement Drive</label>
             <select
@@ -894,7 +1067,7 @@ export function RecruitmentSelectionPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Initial Round</label>
               <select
@@ -928,7 +1101,7 @@ export function RecruitmentSelectionPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Batch</label>
               <select
@@ -949,9 +1122,10 @@ export function RecruitmentSelectionPage() {
                 type="number"
                 min={0}
                 max={100}
+                step="any"
                 value={addForm.score}
                 onChange={(e) => setAddForm({ ...addForm, score: e.target.value })}
-                placeholder="Optional"
+                placeholder="Optional (0-100)"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -986,6 +1160,11 @@ export function RecruitmentSelectionPage() {
         subtitle={editing ? `${editing.companyName} — ${editing.driveTitle}` : ''}
       >
         <form onSubmit={handleSaveProgress} className="space-y-4 text-sm">
+          {modalError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {modalError}
+            </div>
+          )}
           {nextSequentialStage &&
             !isEliminatedStatus(progressForm.stageStatus) && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-uai-green/40 bg-uai-green-tint p-3 text-xs">
@@ -1042,9 +1221,10 @@ export function RecruitmentSelectionPage() {
                 type="number"
                 min={0}
                 max={100}
+                step="any"
                 value={progressForm.score}
                 onChange={(e) => setProgressForm({ ...progressForm, score: e.target.value })}
-                placeholder="Optional"
+                placeholder="Optional (0-100)"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -1132,6 +1312,121 @@ export function RecruitmentSelectionPage() {
                   );
                 })
             )}
+          </div>
+        )}
+      </Modal>
+
+      {/* ================================================================
+          CANDIDATE FULL DETAILS & STAGE HISTORY MODAL (EYE BUTTON)
+         ================================================================ */}
+      <Modal
+        open={Boolean(detailCandidate)}
+        onClose={() => setDetailCandidate(null)}
+        title={detailCandidate ? detailCandidate.studentName : ''}
+        subtitle={
+          detailCandidate
+            ? `${detailCandidate.studentRollNumber} • Batch ${detailCandidate.studentBatch} • ${detailCandidate.companyName}`
+            : ''
+        }
+        maxWidth="max-w-xl"
+      >
+        {detailCandidate && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-lg border border-uai-border bg-uai-canvas p-2.5">
+                <p className="text-[10px] font-semibold uppercase text-slate-500">Current Round</p>
+                <p className="mt-0.5 font-semibold text-uai-navy">{detailCandidate.currentStageName}</p>
+              </div>
+              <div className="rounded-lg border border-uai-border bg-uai-canvas p-2.5">
+                <p className="text-[10px] font-semibold uppercase text-slate-500">Stage Status</p>
+                <div className="mt-0.5">
+                  <Badge variant={CANDIDATE_STAGE_STATUS_META[detailCandidate.stageStatus].variant}>
+                    {CANDIDATE_STAGE_STATUS_META[detailCandidate.stageStatus].label}
+                  </Badge>
+                </div>
+              </div>
+              <div className="rounded-lg border border-uai-border bg-uai-canvas p-2.5">
+                <p className="text-[10px] font-semibold uppercase text-slate-500">Eval Score</p>
+                <p className="mt-0.5 font-semibold text-uai-royal">
+                  {detailCandidate.score !== undefined ? `${detailCandidate.score} / 100` : 'Not scored'}
+                </p>
+              </div>
+              <div className="rounded-lg border border-uai-border bg-uai-canvas p-2.5">
+                <p className="text-[10px] font-semibold uppercase text-slate-500">
+                  {detailCandidate.offerCtcLpa ? 'Offer Package' : 'Overall Status'}
+                </p>
+                <p className="mt-0.5 font-semibold text-uai-navy">
+                  {detailCandidate.offerCtcLpa
+                    ? `${detailCandidate.offerCtcLpa} LPA`
+                    : OVERALL_STATUS_META[detailCandidate.overallStatus].label}
+                </p>
+              </div>
+            </div>
+
+            {detailCandidate.interviewerNotes && (
+              <div className="rounded-xl border border-uai-border bg-slate-50 p-3">
+                <p className="text-[11px] font-semibold text-slate-700">Interviewer Notes &amp; Feedback</p>
+                <p className="mt-1 whitespace-pre-wrap text-slate-600">{detailCandidate.interviewerNotes}</p>
+              </div>
+            )}
+
+            <div>
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Stage History ({detailCandidate.stageHistory.length})
+              </p>
+              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                {detailCandidate.stageHistory.length === 0 ? (
+                  <p className="text-slate-400">No stage updates recorded yet.</p>
+                ) : (
+                  detailCandidate.stageHistory
+                    .slice()
+                    .reverse()
+                    .map((entry) => {
+                      const meta = CANDIDATE_STAGE_STATUS_META[entry.status];
+                      return (
+                        <div
+                          key={entry.historyId}
+                          className="rounded-lg border border-uai-border bg-white p-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-uai-navy">{entry.stageName}</span>
+                            <div className="flex items-center gap-1.5">
+                              {entry.score !== undefined && (
+                                <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-uai-royal">
+                                  {entry.score}/100
+                                </span>
+                              )}
+                              <Badge variant={meta.variant}>{meta.label}</Badge>
+                            </div>
+                          </div>
+                          {entry.feedback && <p className="mt-1 text-slate-600">{entry.feedback}</p>}
+                          <p className="mt-1 text-[10px] text-slate-400">
+                            {formatDateTime(entry.updatedAt)}
+                          </p>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <Button type="button" variant="outline" onClick={() => setDetailCandidate(null)}>
+                Close
+              </Button>
+              {can('recruitment:advance') && (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    const target = detailCandidate;
+                    setDetailCandidate(null);
+                    openUpdateModal(target);
+                  }}
+                >
+                  Update Progress <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
           </div>
         )}
       </Modal>

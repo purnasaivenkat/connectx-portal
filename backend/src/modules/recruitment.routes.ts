@@ -12,6 +12,25 @@ import { readMediaFallbackMap } from './operations.routes.js';
 
 export const recruitmentRouter = Router();
 
+const ScoreSchema = z.preprocess(
+  (val) => {
+    if (val === undefined) return undefined;
+    if (val === null || (typeof val === 'string' && val.trim() === '')) return null;
+    if (typeof val === 'boolean') return Number.NaN;
+    return val;
+  },
+  z
+    .union([
+      z.null(),
+      z.coerce
+        .number()
+        .min(0, 'Score must be at least 0')
+        .max(100, 'Score cannot exceed 100')
+        .transform((n) => Math.round(n)),
+    ])
+    .optional()
+);
+
 const AddCandidateSchema = z.object({
   applicationId: z.string().uuid().optional(),
   driveId: z.string().uuid(),
@@ -34,7 +53,7 @@ const AddCandidateSchema = z.object({
       'offer_declined',
     ])
     .default('scheduled'),
-  score: z.coerce.number().int().min(0).max(100).optional(),
+  score: ScoreSchema,
   interviewerNotes: z.string().optional(),
 });
 
@@ -54,7 +73,7 @@ const AdvanceStageSchema = z.object({
     'offer_accepted',
     'offer_declined',
   ]),
-  score: z.coerce.number().int().min(0).max(100).optional(),
+  score: ScoreSchema,
   interviewerNotes: z.string().optional(),
   offerCtcLpa: z.coerce.number().min(0).optional(),
 });

@@ -21,6 +21,7 @@ export interface LifecycleEmailPayload {
 }
 
 const URGENT_IMMEDIATE_TRIGGERS = new Set([
+  'new_opportunity',
   'selected',
   'offer_released',
   'interview_scheduled',

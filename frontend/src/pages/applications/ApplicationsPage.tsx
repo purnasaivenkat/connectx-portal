@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { CheckCircle2, Download, Filter, Plus, Search, XCircle } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  CheckCircle2,
+  Download,
+  Filter,
+  Plus,
+  Search,
+  XCircle,
+} from 'lucide-react';
 import {
   type Application,
   type ApplicationStatus,
@@ -18,6 +28,7 @@ export function ApplicationsPage() {
   const [applications, setApplications] = useState<Application[]>([]);
   const [drives, setDrives] = useState<PlacementDrive[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [selectedCompany, setSelectedCompany] = useState<string | null>(null);
   const [driveFilter, setDriveFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | 'ALL'>('ALL');
   const [search, setSearch] = useState('');
@@ -126,10 +137,77 @@ export function ApplicationsPage() {
     }
   };
 
-  const filteredApplications = useMemo(() => {
+  const companyGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        companyName: string;
+        companyLogoUrl?: string;
+        drives: PlacementDrive[];
+        apps: Application[];
+      }
+    >();
+
+    for (const d of drives) {
+      const key = d.companyName.trim() || 'Other Company';
+      const entry = map.get(key) ?? {
+        companyName: key,
+        companyLogoUrl: d.companyLogoUrl,
+        drives: [],
+        apps: [],
+      };
+      if (!entry.companyLogoUrl && d.companyLogoUrl) entry.companyLogoUrl = d.companyLogoUrl;
+      entry.drives.push(d);
+      map.set(key, entry);
+    }
+
+    for (const a of applications) {
+      const key = a.companyName.trim() || 'Other Company';
+      const entry = map.get(key) ?? {
+        companyName: key,
+        companyLogoUrl: undefined,
+        drives: [],
+        apps: [],
+      };
+      entry.apps.push(a);
+      map.set(key, entry);
+    }
+
+    return Array.from(map.values()).sort((a, b) => a.companyName.localeCompare(b.companyName));
+  }, [drives, applications]);
+
+  const activeCompanyGroup = useMemo(
+    () => (selectedCompany ? companyGroups.find((g) => g.companyName === selectedCompany) ?? null : null),
+    [companyGroups, selectedCompany]
+  );
+
+  const visibleCompanyDrives = useMemo(() => {
+    if (!activeCompanyGroup) return [];
+    return activeCompanyGroup.drives;
+  }, [activeCompanyGroup]);
+
+  const filteredCompanyGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return applications;
-    return applications.filter(
+    if (!q) return companyGroups;
+    return companyGroups.filter(
+      (g) =>
+        g.companyName.toLowerCase().includes(q) ||
+        g.drives.some((d) => d.title.toLowerCase().includes(q) || d.roleName.toLowerCase().includes(q)) ||
+        g.apps.some(
+          (a) =>
+            a.studentName.toLowerCase().includes(q) ||
+            a.studentRollNumber.toLowerCase().includes(q)
+        )
+    );
+  }, [companyGroups, search]);
+
+  const filteredApplications = useMemo(() => {
+    const base = selectedCompany
+      ? applications.filter((a) => a.companyName.trim() === selectedCompany)
+      : applications;
+    const q = search.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
       (a) =>
         a.studentName.toLowerCase().includes(q) ||
         a.studentRollNumber.toLowerCase().includes(q) ||
@@ -137,7 +215,7 @@ export function ApplicationsPage() {
         a.driveTitle.toLowerCase().includes(q) ||
         a.currentRound.toLowerCase().includes(q)
     );
-  }, [applications, search]);
+  }, [applications, search, selectedCompany]);
 
   const pagedApplications = useMemo(
     () => filteredApplications.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
@@ -199,17 +277,34 @@ export function ApplicationsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Application Management"
-        description="Review student drive applications, Eligibility Engine screening flags, and bulk shortlist actions."
+        description="Applications segregated company-wise with automated Eligibility Engine screening and bulk shortlist controls."
         actions={
           <>
-            {applications.length > 0 && (
+            {selectedCompany && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSelectedCompany(null);
+                  setDriveFilter('ALL');
+                  setSelectedIds([]);
+                  setPage(1);
+                }}
+              >
+                <ArrowLeft className="h-4 w-4" />
+                All Companies ({companyGroups.length})
+              </Button>
+            )}
+            {filteredApplications.length > 0 && (
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() =>
                   exportToCsv(
-                    'connectx-applications.csv',
-                    applications.map((a) => ({
+                    selectedCompany
+                      ? `applications-${selectedCompany.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`
+                      : 'connectx-applications.csv',
+                    filteredApplications.map((a) => ({
                       RollNumber: a.studentRollNumber,
                       Student: a.studentName,
                       Batch: a.studentBatch,
@@ -224,7 +319,7 @@ export function ApplicationsPage() {
                 }
               >
                 <Download className="h-4 w-4" />
-                Export Applications
+                Export CSV
               </Button>
             )}
             {can('applications:moderate') && (
@@ -243,85 +338,284 @@ export function ApplicationsPage() {
         </div>
       )}
 
-      <Card className="p-4">
-        <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="Search student, roll or drive..."
-                aria-label="Search applications"
-                className="rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm"
-              />
-            </div>
-
-            <div className="flex items-center gap-2">
-              <Filter className="h-4 w-4 text-slate-400" />
+      {!selectedCompany ? (
+        /* ================================================================
+           COMPANY-WISE SEGREGATED FOLDERS VIEW
+           ================================================================ */
+        <div className="space-y-4">
+          <Card className="p-4">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div className="relative flex-1 max-w-md">
+                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Search company, slot role, or student name/roll..."
+                  aria-label="Search company applications"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm"
+                />
+              </div>
               <select
-                value={driveFilter}
+                value={statusFilter}
                 onChange={(e) => {
-                  setDriveFilter(e.target.value);
+                  setStatusFilter(e.target.value as ApplicationStatus | 'ALL');
                   setPage(1);
                 }}
-                aria-label="Filter by placement drive"
+                aria-label="Filter by application status"
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
-                <option value="ALL">All Placement Drives</option>
-                {drives.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.companyName} — {d.roleName}
-                  </option>
-                ))}
+                <option value="ALL">All Statuses</option>
+                <option value="applied">Applied</option>
+                <option value="eligible">Eligible</option>
+                <option value="shortlisted">Shortlisted</option>
+                <option value="in_process">In Process</option>
+                <option value="offered">Offered</option>
+                <option value="ineligible">Ineligible</option>
+                <option value="rejected">Rejected</option>
               </select>
             </div>
+          </Card>
 
-            <select
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value as ApplicationStatus | 'ALL');
-                setPage(1);
-              }}
-              aria-label="Filter by application status"
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-            >
-              <option value="ALL">All Statuses</option>
-              <option value="eligible">Eligible</option>
-              <option value="shortlisted">Shortlisted</option>
-              <option value="in_process">In Process</option>
-              <option value="offered">Offered</option>
-              <option value="ineligible">Ineligible</option>
-              <option value="rejected">Rejected</option>
-            </select>
-          </div>
+          {filteredCompanyGroups.length === 0 ? (
+            <EmptyState
+              icon={<Building2 className="h-5 w-5" />}
+              title="No matching companies or applications"
+              description="Once students apply to company placement slots, applications appear grouped neatly under each company."
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {filteredCompanyGroups.map((group) => {
+                const pendingCount = group.apps.filter((a) =>
+                  ['applied', 'eligible'].includes(a.status)
+                ).length;
+                const shortlistedCount = group.apps.filter((a) =>
+                  ['shortlisted', 'in_process'].includes(a.status)
+                ).length;
+                const offeredCount = group.apps.filter((a) => a.status === 'offered').length;
+                const rejectedCount = group.apps.filter((a) =>
+                  ['ineligible', 'rejected'].includes(a.status)
+                ).length;
 
-          {can('applications:moderate') && selectedIds.length > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-600">
-                {selectedIds.length} selected
-              </span>
-              <Button size="sm" loading={saving} onClick={() => void handleBulkAction('shortlisted')}>
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Shortlist Selected
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                disabled={saving}
-                onClick={() => setConfirmRejectOpen(true)}
-              >
-                <XCircle className="h-3.5 w-3.5" />
-                Reject
-              </Button>
+                return (
+                  <Card
+                    key={group.companyName}
+                    className="flex flex-col justify-between p-5 transition hover:border-uai-royal/40"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {group.companyLogoUrl ? (
+                            <img
+                              src={group.companyLogoUrl}
+                              alt={`${group.companyName} logo`}
+                              className="h-10 w-10 shrink-0 rounded-xl border border-slate-200 bg-white object-contain p-1"
+                            />
+                          ) : (
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-uai-royal-tint text-uai-royal">
+                              <Building2 className="h-5 w-5" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <h3 className="truncate text-base font-bold text-uai-navy">
+                              {group.companyName}
+                            </h3>
+                            <p className="text-xs text-slate-500">
+                              {group.drives.length} placement slot{group.drives.length === 1 ? '' : 's'} •{' '}
+                              {group.apps.length} total application{group.apps.length === 1 ? '' : 's'}
+                            </p>
+                          </div>
+                        </div>
+                        <Badge variant={group.apps.length > 0 ? 'info' : 'neutral'}>
+                          {group.apps.length} Apps
+                        </Badge>
+                      </div>
+
+                      {group.drives.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {group.drives.map((d) => (
+                            <span
+                              key={d.id}
+                              className="rounded-md border border-uai-border bg-uai-canvas px-2 py-0.5 text-[11px] font-medium text-slate-700"
+                            >
+                              {d.title} ({group.apps.filter((a) => a.driveId === d.id).length})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-4 gap-2 rounded-xl border border-uai-border/70 bg-slate-50/70 p-2.5 text-center text-xs">
+                        <div>
+                          <p className="font-bold text-uai-navy">{pendingCount}</p>
+                          <p className="text-[10px] text-slate-500">New/Eligible</p>
+                        </div>
+                        <div>
+                          <p className="font-bold text-uai-royal">{shortlistedCount}</p>
+                          <p className="text-[10px] text-slate-500">Shortlisted</p>
+                        </div>
+                        <div>
+                          <p className="font-bold text-uai-green-dark">{offeredCount}</p>
+                          <p className="text-[10px] text-slate-500">Offered</p>
+                        </div>
+                        <div>
+                          <p className="font-bold text-rose-600">{rejectedCount}</p>
+                          <p className="text-[10px] text-slate-500">Rejected</p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex justify-end border-t border-slate-100 pt-3">
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setSelectedCompany(group.companyName);
+                          setDriveFilter('ALL');
+                          setSelectedIds([]);
+                          setPage(1);
+                        }}
+                      >
+                        Open {group.companyName} Applications <ArrowRight className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </Card>
+                );
+              })}
             </div>
           )}
         </div>
-      </Card>
+      ) : (
+        /* ================================================================
+           COMPANY-SPECIFIC SEGREGATED APPLICATIONS TABLE
+           ================================================================ */
+        <>
+          <Card className="p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 mb-3">
+              <div className="flex items-center gap-3">
+                {activeCompanyGroup?.companyLogoUrl ? (
+                  <img
+                    src={activeCompanyGroup.companyLogoUrl}
+                    alt={`${selectedCompany} logo`}
+                    className="h-9 w-9 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                  />
+                ) : (
+                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-uai-royal-tint text-uai-royal">
+                    <Building2 className="h-4 w-4" />
+                  </div>
+                )}
+                <div>
+                  <h2 className="text-sm font-bold text-uai-navy">{selectedCompany} — Candidate Applications</h2>
+                  <p className="text-xs text-slate-500">
+                    Showing only applications submitted to {selectedCompany} slots
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {companyGroups.map((g) => (
+                  <button
+                    key={g.companyName}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCompany(g.companyName);
+                      setDriveFilter('ALL');
+                      setSelectedIds([]);
+                      setPage(1);
+                    }}
+                    className={`rounded-full border px-3 py-1 text-xs font-medium cursor-pointer transition ${
+                      selectedCompany === g.companyName
+                        ? 'border-uai-navy bg-uai-navy text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {g.companyName} ({g.apps.length})
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setPage(1);
+                    }}
+                    placeholder="Search student or roll no..."
+                    aria-label="Search applications"
+                    className="rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm"
+                  />
+                </div>
+
+                {visibleCompanyDrives.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <Filter className="h-4 w-4 text-slate-400" />
+                    <select
+                      value={driveFilter}
+                      onChange={(e) => {
+                        setDriveFilter(e.target.value);
+                        setPage(1);
+                      }}
+                      aria-label="Filter by placement drive"
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="ALL">All {selectedCompany} Slots</option>
+                      {visibleCompanyDrives.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.title} — {d.roleName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <select
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value as ApplicationStatus | 'ALL');
+                    setPage(1);
+                  }}
+                  aria-label="Filter by application status"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="applied">Applied</option>
+                  <option value="eligible">Eligible</option>
+                  <option value="shortlisted">Shortlisted</option>
+                  <option value="in_process">In Process</option>
+                  <option value="offered">Offered</option>
+                  <option value="ineligible">Ineligible</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              </div>
+
+              {can('applications:moderate') && selectedIds.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-600">
+                    {selectedIds.length} selected
+                  </span>
+                  <Button size="sm" loading={saving} onClick={() => void handleBulkAction('shortlisted')}>
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Shortlist Selected
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={saving}
+                    onClick={() => setConfirmRejectOpen(true)}
+                  >
+                    <XCircle className="h-3.5 w-3.5" />
+                    Reject
+                  </Button>
+                </div>
+              )}
+            </div>
+          </Card>
 
       <Card className="overflow-hidden">
         {filteredApplications.length === 0 ? (
@@ -404,6 +698,8 @@ export function ApplicationsPage() {
         </>
         )}
       </Card>
+      </>
+      )}
 
       <Modal
         open={createOpen}

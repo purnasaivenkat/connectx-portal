@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowUpRight,
   Briefcase,
   Building2,
   CalendarDays,
-  CheckCircle2,
   Clock,
   GraduationCap,
   TrendingUp,
@@ -13,7 +12,6 @@ import {
 } from 'lucide-react';
 import type {
   AnalyticsOverview,
-  AuditLogEntry,
   CalendarEvent,
   PlacementDrive,
   StudentRecord,
@@ -22,22 +20,19 @@ import {
   analyticsService,
   calendarService,
   drivesService,
-  settingsService,
   studentsService,
 } from '@/services/api';
-import { formatDate, formatDateTime } from '@/utils/formatters';
+import { formatDate } from '@/utils/formatters';
 import { Badge, Button, Card, CardHeader, PageHeader, StatCard } from '@/components/ui';
-import { useAuth } from '@/context/AuthContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
 
 export function DashboardPage() {
-  const { can } = useAuth();
+  const navigate = useNavigate();
   const { academicCycle } = useSystemConfig();
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
   const [drives, setDrives] = useState<PlacementDrive[]>([]);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [pendingStudents, setPendingStudents] = useState<StudentRecord[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -46,17 +41,15 @@ export function DashboardPage() {
       drivesService.list(),
       calendarService.listEvents(),
       studentsService.list({ verificationStatus: 'pending' }),
-      can('settings:read') ? settingsService.getAuditLogs() : Promise.resolve([]),
     ])
-      .then(([an, dr, ev, st, al]) => {
+      .then(([an, dr, ev, st]) => {
         setAnalytics(an);
         setDrives(dr);
         setEvents(ev);
         setPendingStudents(st);
-        setAuditLogs(al);
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load dashboard overview'));
-  }, [can]);
+  }, []);
 
   const activeDrives = drives.filter((d) => d.status === 'open' || d.status === 'ongoing');
 
@@ -67,24 +60,18 @@ export function DashboardPage() {
         description="Real-time overview of campus recruitment drives, student verification, and offer pipelines."
         actions={
           <>
-            <Link to="/students">
-              <Button variant="outline" size="sm">
-                <Users className="h-3.5 w-3.5" />
-                Students
-              </Button>
-            </Link>
-            <Link to="/companies">
-              <Button variant="outline" size="sm">
-                <Building2 className="h-3.5 w-3.5" />
-                Companies
-              </Button>
-            </Link>
-            <Link to="/drives">
-              <Button size="sm">
-                <Briefcase className="h-3.5 w-3.5" />
-                Add / Manage Drives
-              </Button>
-            </Link>
+            <Button variant="outline" size="sm" onClick={() => navigate('/students')}>
+              <Users className="h-3.5 w-3.5" />
+              Students
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => navigate('/companies')}>
+              <Building2 className="h-3.5 w-3.5" />
+              Companies
+            </Button>
+            <Button size="sm" onClick={() => navigate('/drives')}>
+              <Briefcase className="h-3.5 w-3.5" />
+              Add / Manage Drives
+            </Button>
           </>
         }
       />
@@ -194,11 +181,9 @@ export function DashboardPage() {
             {events.length === 0 ? (
               <div className="flex flex-col items-center gap-2.5 px-5 py-8 text-center text-xs text-slate-500">
                 <p>No upcoming scheduled events.</p>
-                <Link to="/calendar">
-                  <Button size="sm" variant="outline">
-                    <CalendarDays className="h-3.5 w-3.5" /> Schedule Event
-                  </Button>
-                </Link>
+                <Button size="sm" variant="outline" onClick={() => navigate('/calendar')}>
+                  <CalendarDays className="h-3.5 w-3.5" /> Schedule Event
+                </Button>
               </div>
             ) : (
               events.slice(0, 4).map((evt) => (
@@ -208,7 +193,7 @@ export function DashboardPage() {
                     <Badge variant="neutral">{evt.date}</Badge>
                   </div>
                   <div className="mt-1.5 flex items-center gap-3 text-[11px] text-slate-500">
-                    <span className="inline-flex items-center gap-1">
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
                       <Clock className="h-3 w-3" /> {evt.startTime}–{evt.endTime}
                     </span>
                     <span className="truncate">{evt.locationOrLink}</span>
@@ -220,72 +205,41 @@ export function DashboardPage() {
         </Card>
       </div>
 
-      {/* Bottom Section: Batch Placement Snapshot + Audit Activity */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader
-            title="Batch-wise Placement Progress"
-            subtitle={`Academic cycle ${academicCycle}`}
-            action={
+      {/* Bottom Section: Batch Placement Snapshot */}
+      <Card>
+        <CardHeader
+          title="Batch-wise Placement Progress"
+          subtitle={`Academic cycle ${academicCycle} • Activity audit logs available in Settings`}
+          action={
+            <div className="flex items-center gap-4">
+              <Link to="/settings?tab=audit" className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-uai-navy">
+                View Audit Logs <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
               <Link to="/analytics" className="inline-flex items-center gap-1 text-xs font-semibold text-uai-royal hover:text-uai-royal-hover">
                 Full Report <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
-            }
-          />
-          <div className="space-y-3.5 p-5">
-            {analytics?.batchMetrics.map((bm) => (
-              <div key={bm.batch}>
-                <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-uai-navy">Batch {bm.batch}</span>
-                  <span className="text-slate-500">
-                    {bm.placedStudents}/{bm.eligibleStudents} placed ({bm.placementRatePercent}%) • Avg {bm.avgCtcLpa} LPA
-                  </span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full bg-uai-royal transition-all"
-                    style={{ width: `${bm.placementRatePercent}%` }}
-                  />
-                </div>
+            </div>
+          }
+        />
+        <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
+          {analytics?.batchMetrics.map((bm) => (
+            <div key={bm.batch}>
+              <div className="mb-1 flex items-center justify-between text-xs">
+                <span className="font-semibold text-uai-navy">Batch {bm.batch}</span>
+                <span className="text-slate-500">
+                  {bm.placedStudents}/{bm.eligibleStudents} placed ({bm.placementRatePercent}%) • Avg {bm.avgCtcLpa} LPA
+                </span>
               </div>
-            ))}
-          </div>
-        </Card>
-
-        <Card>
-          <CardHeader
-            title="Recent Admin Activity"
-            subtitle="Logged via shared Authorization & Audit service"
-            action={
-              <Link to="/settings" className="inline-flex items-center gap-1 text-xs font-semibold text-uai-royal hover:text-uai-royal-hover">
-                Audit Logs <ArrowUpRight className="h-3.5 w-3.5" />
-              </Link>
-            }
-          />
-          <div className="divide-y divide-slate-100">
-            {auditLogs.length === 0 ? (
-              <div className="px-5 py-8 text-center text-xs text-slate-500">
-                No admin activity logged yet.
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-uai-royal transition-all"
+                  style={{ width: `${bm.placementRatePercent}%` }}
+                />
               </div>
-            ) : (
-              auditLogs.map((log) => (
-                <div key={log.id} className="flex items-start gap-3 px-5 py-3.5">
-                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-uai-green-tint text-uai-green-dark">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs text-slate-800">
-                      <span className="font-semibold text-uai-navy">{log.actorName}</span> {log.action.toLowerCase()}{' '}
-                      <span className="font-medium text-uai-royal">{log.targetResource}</span>
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-400">{formatDateTime(log.timestamp)}</p>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
-      </div>
+            </div>
+          ))}
+        </div>
+      </Card>
 
       {/* Quick Module Shortcuts */}
       <Card className="border-uai-navy-deep bg-uai-navy p-5 text-white">
@@ -297,26 +251,38 @@ export function DashboardPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link to="/students">
-              <Button variant="outline" size="sm" className="border-white/25 bg-uai-olive text-white hover:bg-uai-green hover:border-white">
-                <Users className="h-3.5 w-3.5 text-white" /> Add / Verify Students
-              </Button>
-            </Link>
-            <Link to="/companies">
-              <Button variant="outline" size="sm" className="border-white/25 bg-uai-olive text-white hover:bg-uai-green hover:border-white">
-                <Building2 className="h-3.5 w-3.5 text-white" /> Add Companies
-              </Button>
-            </Link>
-            <Link to="/drives">
-              <Button variant="outline" size="sm" className="border-white/25 bg-uai-royal text-white hover:bg-uai-royal-hover hover:border-white">
-                <Briefcase className="h-3.5 w-3.5 text-white" /> Create Drive
-              </Button>
-            </Link>
-            <Link to="/calendar">
-              <Button variant="outline" size="sm" className="border-white/25 bg-uai-royal text-white hover:bg-uai-royal-hover hover:border-white">
-                <CalendarDays className="h-3.5 w-3.5 text-white" /> Schedule Interviews
-              </Button>
-            </Link>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-white/25 bg-uai-olive text-white hover:bg-uai-green hover:border-white"
+              onClick={() => navigate('/students')}
+            >
+              <Users className="h-3.5 w-3.5 text-white" /> Add / Verify Students
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-white/25 bg-uai-olive text-white hover:bg-uai-green hover:border-white"
+              onClick={() => navigate('/companies')}
+            >
+              <Building2 className="h-3.5 w-3.5 text-white" /> Add Companies
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-white/25 bg-uai-royal text-white hover:bg-uai-royal-hover hover:border-white"
+              onClick={() => navigate('/drives')}
+            >
+              <Briefcase className="h-3.5 w-3.5 text-white" /> Create Drive
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-white/25 bg-uai-royal text-white hover:bg-uai-royal-hover hover:border-white"
+              onClick={() => navigate('/calendar')}
+            >
+              <CalendarDays className="h-3.5 w-3.5 text-white" /> Schedule Interviews
+            </Button>
           </div>
         </div>
       </Card>

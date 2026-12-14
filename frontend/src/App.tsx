@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { NotificationCenterProvider } from '@/context/NotificationCenterContext';
 import { SystemConfigProvider } from '@/context/SystemConfigContext';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import { RequirePermission, ErrorBoundary, NotFoundPage } from '@/components/ui';
@@ -17,6 +18,7 @@ import { RagAssistantPage } from '@/pages/rag/RagAssistantPage';
 import { EmailAutomationPage } from '@/pages/emails/EmailAutomationPage';
 import { CalendarSchedulingPage } from '@/pages/calendar/CalendarSchedulingPage';
 import { AnalyticsReportsPage } from '@/pages/analytics/AnalyticsReportsPage';
+import { NotificationsPage } from '@/pages/notifications/NotificationsPage';
 import { SettingsPage } from '@/pages/settings/SettingsPage';
 const StudentPortalApp = lazy(() =>
   import('@/student/StudentPortalApp').then((m) => ({ default: m.StudentPortalApp }))
@@ -167,6 +169,14 @@ function PortalRoutes() {
           }
         />
         <Route
+          path="/notifications"
+          element={
+            <RequirePermission permission="dashboard:view" fallbackMode="page">
+              <NotificationsPage />
+            </RequirePermission>
+          }
+        />
+        <Route
           path="/settings"
           element={
             <RequirePermission permission="settings:read" fallbackMode="page">
@@ -186,7 +196,9 @@ export function App() {
       <BrowserRouter>
         <AuthProvider>
           <SystemConfigProvider>
-            <PortalRoutes />
+            <NotificationCenterProvider>
+              <PortalRoutes />
+            </NotificationCenterProvider>
           </SystemConfigProvider>
         </AuthProvider>
       </BrowserRouter>

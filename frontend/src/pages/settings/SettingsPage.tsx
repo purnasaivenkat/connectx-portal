@@ -16,8 +16,10 @@ import {
   Layers,
   Link2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Shield,
   Sliders,
   Trash2,
@@ -40,6 +42,7 @@ import type {
   StudentProfileFieldDef,
 } from '@/types';
 import { useAuth } from '@/context/AuthContext';
+import { useNotificationCenter } from '@/context/NotificationCenterContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
 import { ROLE_DEFINITIONS } from '@/rbac/permissions';
 import {
@@ -200,6 +203,7 @@ function ImageMediaField({
 
 export function SettingsPage() {
   const { user, can, refreshSessionUser } = useAuth();
+  const { notify: pushNotification } = useNotificationCenter();
   const {
     batches,
     departments,
@@ -264,6 +268,7 @@ export function SettingsPage() {
   const [confirmAction, setConfirmAction] = useState<PendingConfirmAction | null>(null);
   const [staffPage, setStaffPage] = useState(1);
   const [auditPage, setAuditPage] = useState(1);
+  const [auditSearch, setAuditSearch] = useState('');
 
   // Profile & Security state
   const [profileForm, setProfileForm] = useState({
@@ -345,9 +350,17 @@ export function SettingsPage() {
   const notify = (msg: string) => {
     setError(null);
     setSavedNotice(msg);
+    pushNotification({ title: 'Settings Updated', message: msg, module: 'Settings', variant: 'success' });
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = window.setTimeout(() => setSavedNotice(null), 3500);
+    noticeTimerRef.current = window.setTimeout(() => setSavedNotice(null), 3000);
   };
+
+  useEffect(() => {
+    if (!error) return;
+    pushNotification({ title: 'Settings Error', message: error, module: 'Settings', variant: 'error' });
+    const t = window.setTimeout(() => setError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [error, pushNotification]);
 
   const loadAll = async () => {
     try {
@@ -968,7 +981,17 @@ export function SettingsPage() {
     (staffPage - 1) * SETTINGS_PAGE_SIZE,
     staffPage * SETTINGS_PAGE_SIZE
   );
-  const paginatedAuditLogs = logs.slice(
+  const filteredAuditLogs = logs.filter((log) => {
+    const q = auditSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      log.actorName.toLowerCase().includes(q) ||
+      log.action.toLowerCase().includes(q) ||
+      log.targetResource.toLowerCase().includes(q) ||
+      log.actorRole.toLowerCase().includes(q)
+    );
+  });
+  const paginatedAuditLogs = filteredAuditLogs.slice(
     (auditPage - 1) * SETTINGS_PAGE_SIZE,
     auditPage * SETTINGS_PAGE_SIZE
   );
@@ -980,7 +1003,7 @@ export function SettingsPage() {
     { id: 'access', label: 'Faculty & Staff Access', icon: Shield, adminOnly: true },
     { id: 'rules', label: 'Placement Cell & Branding', icon: Sliders, adminOnly: true },
     { id: 'profile', label: 'My Profile & Password', icon: Users },
-    { id: 'audit', label: 'RBAC Audit Trail', icon: History },
+    { id: 'audit', label: 'Audit & Activity Logs', icon: History },
   ];
 
   return (
@@ -2663,13 +2686,33 @@ export function SettingsPage() {
       {/* ==================================================================== */}
       {activeTab === 'audit' && (
         <Card className="p-5">
-          <div className="flex items-center gap-2 text-uai-navy">
-            <History className="h-4 w-4 text-uai-royal" />
-            <h3 className="text-sm font-bold">Recent RBAC Audit Activity</h3>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-uai-navy">
+              <History className="h-4 w-4 text-uai-royal" />
+              <h3 className="text-sm font-bold">Platform Audit &amp; Activity Logs ({filteredAuditLogs.length})</h3>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="search"
+                  value={auditSearch}
+                  onChange={(e) => {
+                    setAuditSearch(e.target.value);
+                    setAuditPage(1);
+                  }}
+                  placeholder="Search actor, action, target..."
+                  className="w-60 sm:w-72 rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs focus:border-uai-royal focus:outline-none"
+                />
+              </div>
+              <Button size="sm" variant="outline" onClick={() => void loadAll()}>
+                <RefreshCw className="h-3.5 w-3.5" /> Refresh
+              </Button>
+            </div>
           </div>
           <div className="mt-4 space-y-2">
-            {logs.length === 0 ? (
-              <p className="text-xs text-slate-500">No audit logs recorded yet.</p>
+            {filteredAuditLogs.length === 0 ? (
+              <p className="text-xs text-slate-500">No matching audit logs recorded yet.</p>
             ) : (
               <>
                 {paginatedAuditLogs.map((log) => (
@@ -2682,7 +2725,7 @@ export function SettingsPage() {
                       <span className="text-slate-600">{log.action}</span>{' '}
                       <span className="font-medium text-uai-royal">{log.targetResource}</span>
                     </div>
-                    <div className="flex items-center gap-2 text-slate-500">
+                    <div className="flex items-center gap-2 whitespace-nowrap text-slate-500">
                       <Badge variant="neutral">{log.actorRole}</Badge>
                       <span>{formatDateTime(log.timestamp)}</span>
                     </div>
@@ -2692,7 +2735,7 @@ export function SettingsPage() {
                   <PaginationBar
                     page={auditPage}
                     pageSize={SETTINGS_PAGE_SIZE}
-                    total={logs.length}
+                    total={filteredAuditLogs.length}
                     onPageChange={setAuditPage}
                     itemLabel="audit logs"
                   />
