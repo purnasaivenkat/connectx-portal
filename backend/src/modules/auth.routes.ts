@@ -291,14 +291,38 @@ authRouter.patch(
     }
 
     const p = parsed.data;
+    if (req.user!.role === 'student') {
+      const existingProfile = await fetchUserProfileForAuth(req.user!.userId);
+      const existingFullName = String(existingProfile?.full_name ?? req.user!.fullName ?? '');
+      if (
+        p.fullName !== undefined &&
+        p.fullName.trim().toLowerCase() !== existingFullName.trim().toLowerCase()
+      ) {
+        throw forbidden(
+          'Full name is set by the Placement Cell Admin and cannot be modified by students.',
+          'FULLNAME_ADMIN_LOCKED'
+        );
+      }
+      const existingDept = String(existingProfile?.department ?? req.user!.department ?? '');
+      if (
+        p.department !== undefined &&
+        p.department.trim().toLowerCase() !== existingDept.trim().toLowerCase()
+      ) {
+        throw forbidden(
+          'Department / stream is assigned by the Placement Cell Admin and cannot be modified by students.',
+          'DEPARTMENT_ADMIN_LOCKED'
+        );
+      }
+    }
+
     const patch: Record<string, unknown> = {};
     if (p.prefix !== undefined) patch.prefix = p.prefix.trim();
-    if (p.fullName !== undefined) {
+    if (req.user!.role !== 'student' && p.fullName !== undefined) {
       patch.full_name = p.fullName.trim();
       patch.avatar_initials = computeInitials(p.fullName);
     }
-    if (p.department !== undefined) patch.department = p.department.trim();
-    if (p.designation !== undefined) patch.designation = p.designation.trim();
+    if (req.user!.role !== 'student' && p.department !== undefined) patch.department = p.department.trim();
+    if (req.user!.role !== 'student' && p.designation !== undefined) patch.designation = p.designation.trim();
     if (p.profilePicUrl !== undefined) patch.profile_pic_url = p.profilePicUrl;
 
     if (Object.keys(patch).length > 0) {
@@ -318,13 +342,6 @@ authRouter.patch(
         }
       }
       if (error) throw badRequest(error.message);
-
-      if (p.department !== undefined && req.user!.role === 'student') {
-        await supabaseAdmin
-          .from('students')
-          .update({ department: patch.department, branch: patch.department })
-          .eq('user_id', req.user!.userId);
-      }
     }
 
     const updated = await fetchUserProfileForAuth(req.user!.userId);

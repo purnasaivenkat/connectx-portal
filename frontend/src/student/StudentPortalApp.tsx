@@ -21,11 +21,14 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleHelp,
+  Clock,
+  Download,
   ExternalLink,
   Eye,
   FileText,
   LayoutDashboard,
   LogOut,
+  MapPin,
   Menu,
   Pause,
   Play,
@@ -34,10 +37,12 @@ import {
   Sparkles,
   UserRound,
   Users,
+  Video,
   X,
   Zap,
 } from 'lucide-react';
 import { ConfirmModal, NotFoundPage, PdfPreviewModal, isSafeHttpPdfUrl } from '@/components/ui';
+import { downloadPdfFile, withoutPdfSidebarUrl } from '@/components/ui/PdfPreviewModal';
 import { useAuth } from '@/context/AuthContext';
 import { useNotificationCenter } from '@/context/NotificationCenterContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
@@ -47,6 +52,7 @@ import type {
   CandidatePipelineItem,
   HackathonRegistration,
   PlacementGuideline,
+  StudentInterviewItem,
   StudentNotification,
   StudentRecord,
 } from '@/types';
@@ -59,6 +65,7 @@ import {
   fetchStudentApplications,
   fetchStudentEvents,
   fetchStudentHackathons,
+  fetchStudentInterviews,
   fetchStudentNotifications,
   fetchStudentOpportunities,
   fetchStudentPipeline,
@@ -69,6 +76,7 @@ import {
   submitStudentApplication,
   updateStudentProfile,
   uploadSlotApplicationResume,
+  uploadStudentCertificate,
   uploadStudentResume,
   withdrawStudentApplication,
   type StudentEvent,
@@ -82,6 +90,7 @@ interface StudentWorkspaceContextValue {
   opportunities: StudentOpportunity[];
   applications: Application[];
   pipeline: CandidatePipelineItem[];
+  interviews: StudentInterviewItem[];
   events: StudentEvent[];
   notifications: StudentNotification[];
   hackathons: StudentHackathon[];
@@ -106,8 +115,8 @@ function useStudentWorkspace() {
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/opportunities', label: 'Opportunities & Hub', icon: BriefcaseBusiness },
-  { to: '/calendar', label: 'Calendar & Alerts', icon: CalendarDays },
-  { to: '/notifications', label: 'Notifications', icon: Bell },
+  { to: '/interviews', label: 'Interviews', icon: Users },
+  { to: '/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/eligibility', label: 'Eligibility Checker', icon: ShieldCheck },
   { to: '/preparation', label: 'Placement Guidelines', icon: BookOpen },
 ];
@@ -123,6 +132,8 @@ function Shell({ children }: { children: ReactNode }) {
   const current =
     location.pathname === '/opportunities'
       ? 'Internships, Hackathons & Achievements'
+      : location.pathname === '/notifications'
+      ? 'Notifications'
       : nav.find((x) => x.to === location.pathname)?.label || 'Profile & Resume';
 
   const displayName = profile?.fullName || user?.fullName || 'Student';
@@ -363,6 +374,7 @@ function OpportunityCard({ opportunity: o }: { opportunity: StudentOpportunity }
   const [isError, setIsError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [slotPdf, setSlotPdf] = useState<File | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   const existingApp = applications.find((a) => a.driveId === o.id && a.status !== 'withdrawn');
   const applied = Boolean(existingApp);
@@ -408,7 +420,7 @@ function OpportunityCard({ opportunity: o }: { opportunity: StudentOpportunity }
       await submitStudentApplication(o, profile, slotPdf ?? undefined);
       setMessage(
         slotPdf
-          ? 'Applied with your tailored slot PDF resume.'
+          ? 'Applied with your uploaded resume PDF.'
           : 'Applied using your default profile PDF resume.'
       );
       setSlotPdf(null);
@@ -426,94 +438,200 @@ function OpportunityCard({ opportunity: o }: { opportunity: StudentOpportunity }
   const matchedSkillsCount = studentSkillsLower.filter((sk) => roleBlob.includes(sk)).length;
 
   return (
-    <div className="op-card">
-      <CompanyLogoBadge name={o.company} logoUrl={o.companyLogoUrl} />
-      <div className="op-main">
-        <div className="op-title">
-          <div>
-            <b>{o.role}</b>
-            <small>
-              {o.company} • {o.title} • {o.location}
-              {matchedSkillsCount > 0 ? ` • ${matchedSkillsCount} skill match${matchedSkillsCount > 1 ? 'es' : ''}` : ''}
+    <>
+      <div className="op-card">
+        <CompanyLogoBadge name={o.company} logoUrl={o.companyLogoUrl} />
+        <div className="op-main">
+          <div className="op-title">
+            <div>
+              <b>{o.company}</b>
+              <small>
+                {o.role}
+                {matchedSkillsCount > 0 ? ` • ${matchedSkillsCount} skill match${matchedSkillsCount > 1 ? 'es' : ''}` : ''}
+              </small>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className={`tag ${eligibility.eligible ? 'green' : 'orange'}`}>
+                {eligibility.eligible ? o.type : 'Check eligibility'}
+              </span>
+              <StudentButton variant="outline" onClick={() => setDetailsOpen(true)}>
+                View More
+              </StudentButton>
+            </div>
+          </div>
+          <div className="op-meta" style={{ marginTop: 6 }}>
+            <span>
+              <MapPin size={14} /> {o.location}
+            </span>
+            <span>
+              <Zap size={14} /> {o.mode}
+            </span>
+            <span>
+              <ShieldCheck size={14} /> CGPA {o.minCgpa}+ • Backlogs ≤ {o.maxBacklogs}
+            </span>
+            <span>
+              <CalendarDays size={14} /> Due {o.deadline}
+            </span>
+          </div>
+          {!applied && (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: 10,
+                marginBottom: 10,
+                fontSize: 12,
+                color: '#475569',
+              }}
+            >
+              <label className="upload-link" style={{ position: 'static' }}>
+                <FileText size={13} />
+                {slotPdf ? `Resume: ${slotPdf.name}` : 'Upload Resume (optional)'}
+                <input type="file" accept=".pdf,application/pdf" onChange={handleSelectSlotPdf} />
+              </label>
+              {!slotPdf && (
+                <span>
+                  {profile?.resumeUrl
+                    ? 'If skipped, your Default Profile PDF will be used.'
+                    : 'Tip: upload a Default PDF in Profile or attach one here.'}
+                </span>
+              )}
+            </div>
+          )}
+          <div className="op-footer">
+            <strong>{o.package}</strong>
+            <StudentButton
+              variant={applied ? 'muted' : ''}
+              disabled={applied || submitting}
+              onClick={() => void handleApply()}
+            >
+              {applied
+                ? `Applied (${existingApp?.status.replace('_', ' ')})`
+                : submitting
+                ? 'Applying...'
+                : 'Apply now'}
+            </StudentButton>
+          </div>
+          {!eligibility.eligible && !applied && (
+            <small style={{ color: '#1E3A8A', display: 'block', marginTop: 6 }}>
+              Criteria note: {eligibility.reasons.join(' • ')}
             </small>
-          </div>
-          <span className={`tag ${eligibility.eligible ? 'green' : 'orange'}`}>
-            {eligibility.eligible ? o.type : 'Check eligibility'}
-          </span>
+          )}
+          {message && (
+            <small style={{ color: isError ? '#b91c1c' : '#1D4ED8', display: 'block', marginTop: 6 }}>
+              {message}
+            </small>
+          )}
         </div>
-        <p>{o.description || 'Campus placement opportunity published by the Placement Cell.'}</p>
-        <div className="op-meta">
-          <span>
-            <ShieldCheck size={14} /> CGPA {o.minCgpa}+ • Backlogs ≤ {o.maxBacklogs}
-          </span>
-          <span>
-            <Zap size={14} /> {o.mode}
-          </span>
-          <span>
-            <CalendarDays size={14} /> Due {o.deadline}
-          </span>
-        </div>
-        {o.stages.length > 0 && (
-          <div className="tag-row" style={{ marginBottom: 10 }}>
-            {o.stages.map((s, idx) => (
-              <span className="tag" key={`${o.id}-st-${idx}`}>
-                {idx + 1}. {s}
-              </span>
-            ))}
-          </div>
-        )}
-        {!applied && (
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              gap: 10,
-              marginBottom: 10,
-              fontSize: 12,
-              color: '#475569',
-            }}
-          >
-            <label className="upload-link" style={{ position: 'static' }}>
-              <FileText size={13} />
-              {slotPdf ? `Tailored PDF: ${slotPdf.name}` : 'Upload Tailored Slot PDF (optional)'}
-              <input type="file" accept=".pdf,application/pdf" onChange={handleSelectSlotPdf} />
-            </label>
-            {!slotPdf && (
-              <span>
-                {profile?.resumeUrl
-                  ? 'If skipped, your Default Profile PDF will be used.'
-                  : 'Tip: upload a Default PDF in Profile or attach one here.'}
-              </span>
-            )}
-          </div>
-        )}
-        <div className="op-footer">
-          <strong>{o.package}</strong>
-          <StudentButton
-            variant={applied ? 'muted' : ''}
-            disabled={applied || submitting}
-            onClick={() => void handleApply()}
-          >
-            {applied
-              ? `Applied (${existingApp?.status.replace('_', ' ')})`
-              : submitting
-              ? 'Applying...'
-              : 'Apply now'}
-          </StudentButton>
-        </div>
-        {!eligibility.eligible && !applied && (
-          <small style={{ color: '#1E3A8A', display: 'block', marginTop: 6 }}>
-            Criteria note: {eligibility.reasons.join(' • ')}
-          </small>
-        )}
-        {message && (
-          <small style={{ color: isError ? '#b91c1c' : '#1D4ED8', display: 'block', marginTop: 6 }}>
-            {message}
-          </small>
-        )}
       </div>
-    </div>
+
+      {detailsOpen && (
+        <div
+          className="ach-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`op-modal-${o.id}`}
+          onClick={() => setDetailsOpen(false)}
+        >
+          <div className="ach-modal-card" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
+            <div className="ach-modal-top">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <CompanyLogoBadge name={o.company} logoUrl={o.companyLogoUrl} />
+                <div>
+                  <h2 id={`op-modal-${o.id}`} style={{ margin: 0, fontSize: 18 }}>
+                    {o.company} — {o.role}
+                  </h2>
+                  <small style={{ color: '#64748b' }}>
+                    {o.title} • {o.location} • {o.mode}
+                  </small>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="ach-icon-ctrl"
+                onClick={() => setDetailsOpen(false)}
+                aria-label="Close opportunity details"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="tag-row" style={{ marginTop: 12 }}>
+              <span className="tag blue">{o.type}</span>
+              <span className="tag">{o.package}</span>
+              <span className="tag">Drive: {o.driveDate}</span>
+              <span className="tag">Due: {o.deadline}</span>
+            </div>
+            <p style={{ marginTop: 14, color: '#334155', lineHeight: 1.6 }}>
+              {o.description || 'Campus placement opportunity published by the Placement Cell.'}
+            </p>
+            <div
+              style={{
+                marginTop: 12,
+                padding: 12,
+                borderRadius: 10,
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                fontSize: 12.5,
+              }}
+            >
+              <strong style={{ display: 'block', marginBottom: 4, color: '#0b1e3d' }}>
+                Eligibility &amp; Shortlisting Criteria
+              </strong>
+              <div>
+                Min CGPA: <b>{o.minCgpa}+</b> • Max Active Backlogs: <b>{o.maxBacklogs}</b>
+                {o.minTenthPercent ? ` • 10th: ${o.minTenthPercent}%+` : ''}
+                {o.minTwelfthPercent ? ` • 12th: ${o.minTwelfthPercent}%+` : ''}
+              </div>
+              {o.allowedBatches.length > 0 && (
+                <div style={{ marginTop: 4 }}>Batches: {o.allowedBatches.join(', ')}</div>
+              )}
+              {!eligibility.eligible && (
+                <div style={{ marginTop: 6, color: '#b45309', fontWeight: 600 }}>
+                  Criteria Note: {eligibility.reasons.join(' • ')}
+                </div>
+              )}
+            </div>
+            {o.stages.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <strong style={{ display: 'block', fontSize: 12.5, marginBottom: 6, color: '#0b1e3d' }}>
+                  Selection Rounds
+                </strong>
+                <div className="tag-row">
+                  {o.stages.map((s, idx) => (
+                    <span className="tag" key={`${o.id}-modal-st-${idx}`}>
+                      {idx + 1}. {s}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="op-footer" style={{ marginTop: 16, flexWrap: 'wrap', gap: 10 }}>
+              {!applied ? (
+                <label className="upload-link" style={{ position: 'static' }}>
+                  <FileText size={13} />
+                  {slotPdf ? `Resume: ${slotPdf.name}` : 'Upload Resume (optional)'}
+                  <input type="file" accept=".pdf,application/pdf" onChange={handleSelectSlotPdf} />
+                </label>
+              ) : (
+                <span className="tag green">Already Applied ({existingApp?.status.replace('_', ' ')})</span>
+              )}
+              <StudentButton
+                variant={applied ? 'muted' : ''}
+                disabled={applied || submitting}
+                onClick={() => void handleApply()}
+              >
+                {applied
+                  ? `Applied (${existingApp?.status.replace('_', ' ')})`
+                  : submitting
+                  ? 'Applying...'
+                  : 'Apply now'}
+              </StudentButton>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -1018,11 +1136,11 @@ function Opportunities() {
                           >
                             <Eye size={13} />
                             {app.resumeSource === 'slot_custom'
-                              ? 'Preview Custom Slot PDF'
-                              : 'Preview Default Profile PDF'}
+                              ? 'Preview Uploaded Resume'
+                              : 'Preview Default Resume'}
                           </button>
                           <a
-                            href={app.resumeVersionUrl}
+                            href={withoutPdfSidebarUrl(app.resumeVersionUrl!)}
                             target="_blank"
                             rel="noreferrer"
                             className="text-link"
@@ -1036,7 +1154,7 @@ function Opportunities() {
                       )}
                       {app.status !== 'withdrawn' && (
                         <label className="upload-link" style={{ fontSize: 11, padding: '4px 9px' }}>
-                          {busyId === `res-${app.id}` ? 'Uploading...' : 'Upload Slot PDF'}
+                          {busyId === `res-${app.id}` ? 'Uploading...' : 'Upload Resume'}
                           <input
                             type="file"
                             accept=".pdf,application/pdf"
@@ -1051,19 +1169,19 @@ function Opportunities() {
                               }
                               if (file.size > 10 * 1024 * 1024) {
                                 setFeedbackIsError(true);
-                                setFeedback('Slot PDF resume exceeds the 10 MB size limit.');
+                                setFeedback('Resume PDF exceeds the 10 MB size limit.');
                                 return;
                               }
                               setBusyId(`res-${app.id}`);
                               setFeedbackIsError(false);
                               void uploadSlotApplicationResume(app.id, file)
                                 .then(() => {
-                                  setFeedback('Slot-specific PDF resume updated.');
+                                  setFeedback('Resume PDF updated for this application.');
                                   return reload();
                                 })
                                 .catch((err) => {
                                   setFeedbackIsError(true);
-                                  setFeedback(err instanceof Error ? err.message : 'Failed to upload slot PDF');
+                                  setFeedback(err instanceof Error ? err.message : 'Failed to upload resume PDF');
                                 })
                                 .finally(() => setBusyId(null));
                             }}
@@ -1140,13 +1258,271 @@ function Opportunities() {
   );
 }
 
+function Interviews() {
+  const { interviews } = useStudentWorkspace();
+  const navigate = useNavigate();
+  const [filter, setFilter] = useState<'all' | 'scheduled' | 'cleared' | 'closed'>('all');
+
+  const filtered = useMemo(() => {
+    return interviews.filter((item) => {
+      if (filter === 'scheduled') {
+        return ['pending', 'scheduled', 'in_progress'].includes(item.stageStatus);
+      }
+      if (filter === 'cleared') {
+        return ['passed', 'selected', 'offer_released', 'offer_accepted'].includes(item.stageStatus);
+      }
+      if (filter === 'closed') {
+        return ['failed', 'rejected', 'on_hold', 'offer_declined'].includes(item.stageStatus);
+      }
+      return true;
+    });
+  }, [interviews, filter]);
+
+  const counts = useMemo(() => {
+    const active = interviews.filter((i) => ['pending', 'scheduled', 'in_progress'].includes(i.stageStatus)).length;
+    const cleared = interviews.filter((i) =>
+      ['passed', 'selected', 'offer_released', 'offer_accepted'].includes(i.stageStatus)
+    ).length;
+    const avgScoreItems = interviews.filter((i) => typeof i.score === 'number');
+    const avgScore =
+      avgScoreItems.length > 0
+        ? Math.round(avgScoreItems.reduce((acc, i) => acc + (i.score ?? 0), 0) / avgScoreItems.length)
+        : null;
+    return { total: interviews.length, active, cleared, avgScore };
+  }, [interviews]);
+
+  const stageStatusBadge = (status: string) => {
+    if (['selected', 'passed', 'offer_released', 'offer_accepted'].includes(status)) return 'green';
+    if (['failed', 'rejected', 'offer_declined'].includes(status)) return 'orange';
+    return 'blue';
+  };
+
+  return (
+    <>
+      <section className="stats-grid">
+        <Stat
+          icon={Users}
+          label="Tracked Interviews"
+          value={counts.total}
+          meta="Auto-linked to drive rounds"
+          tone="blue"
+        />
+        <Stat
+          icon={Clock}
+          label="Active / Upcoming"
+          value={counts.active}
+          meta="Awaiting or in progress"
+          tone="purple"
+        />
+        <Stat
+          icon={CheckCircle2}
+          label="Cleared / Selected"
+          value={counts.cleared}
+          meta="Passed or offer stage"
+          tone="green"
+        />
+        <Stat
+          icon={Award}
+          label="Average Round Score"
+          value={counts.avgScore !== null ? `${counts.avgScore}/100` : '—'}
+          meta="Evaluated by panel"
+          tone="blue"
+        />
+      </section>
+
+      <div className="toolbar" style={{ justifyContent: 'space-between' }}>
+        <div className="segmented">
+          {(
+            [
+              { id: 'all', label: `All (${interviews.length})` },
+              { id: 'scheduled', label: 'Scheduled / Active' },
+              { id: 'cleared', label: 'Cleared / Selected' },
+              { id: 'closed', label: 'On Hold / Closed' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={filter === tab.id ? 'selected' : ''}
+              onClick={() => setFilter(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <StudentButton variant="outline" onClick={() => navigate('/calendar')}>
+          <CalendarDays size={15} /> Open Calendar Schedule
+        </StudentButton>
+      </div>
+
+      {filtered.length === 0 ? (
+        <Empty
+          title="No drive interviews found"
+          text="Once you are shortlisted into a company's placement drive round, your live interview schedule and round progress appear here automatically."
+        />
+      ) : (
+        <div className="interview-grid">
+          {filtered.map((item) => {
+            const isUrl = Boolean(item.venueOrLink && /^https?:\/\//i.test(item.venueOrLink.trim()));
+            return (
+              <div className="card interview-card" key={item.id}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <CompanyLogoBadge name={item.companyName} logoUrl={item.companyLogoUrl} />
+                    <div style={{ minWidth: 0 }}>
+                      <b style={{ display: 'block', fontSize: 15, color: '#0b1e3d' }}>
+                        {item.companyName || item.driveTitle}
+                      </b>
+                      <small style={{ color: '#475569' }}>
+                        {item.roleName} • Round {item.stageOrder}: {item.currentStageName}
+                      </small>
+                    </div>
+                  </div>
+                  <span className={`tag ${stageStatusBadge(item.stageStatus)}`}>
+                    {item.stageStatus.replace(/_/g, ' ')}
+                  </span>
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                    gap: 8,
+                    padding: 10,
+                    borderRadius: 10,
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e293b' }}>
+                    <CalendarDays size={14} color="#1d4ed8" />
+                    <span>{item.scheduleDate || 'Date TBA'}</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e293b' }}>
+                    <Clock size={14} color="#1d4ed8" />
+                    <span>
+                      {item.startTime && item.endTime ? `${item.startTime} – ${item.endTime}` : 'Time TBA'}
+                    </span>
+                  </div>
+                  <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#334155', minWidth: 0 }}>
+                      {isUrl ? <Video size={14} color="#1d4ed8" /> : <MapPin size={14} color="#1d4ed8" />}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.venueOrLink || 'Venue / Link announced via Placement Cell'}
+                      </span>
+                    </span>
+                    {isUrl && (
+                      <a
+                        href={item.venueOrLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-link"
+                        style={{ fontSize: 12, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      >
+                        Join <ExternalLink size={12} />
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {(typeof item.score === 'number' || item.interviewerNotes) && (
+                  <div style={{ fontSize: 12.5, color: '#334155' }}>
+                    {typeof item.score === 'number' && (
+                      <span className="tag blue" style={{ marginRight: 8 }}>
+                        Score: {item.score}/100
+                      </span>
+                    )}
+                    {item.interviewerNotes && <span>Feedback: {item.interviewerNotes}</span>}
+                  </div>
+                )}
+
+                {item.stages.length > 0 && (
+                  <div className="stage-stepper">
+                    {item.stages.map((st) => {
+                      const isCurrent = st.stageId === item.currentStageId || st.stageName === item.currentStageName;
+                      const isDone = st.stageOrder < item.stageOrder;
+                      return (
+                        <span
+                          key={st.stageId}
+                          className={`stage-pill ${isCurrent ? 'active' : isDone ? 'done' : ''}`}
+                        >
+                          {st.stageOrder}. {st.stageName}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
 function Calendar() {
-  const { events, notifications, markRead } = useStudentWorkspace();
+  const { events, interviews } = useStudentWorkspace();
   const [view, setView] = useState<'Month' | 'List'>('Month');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'interview' | 'online_test' | 'pre_placement_talk' | 'hackathon' | 'deadline'>('ALL');
+  const [selectedDay, setSelectedDay] = useState<string>('');
+  const [activeEvent, setActiveEvent] = useState<StudentEvent | null>(null);
   const [cursor, setCursor] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
   });
+
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+    today.getDate()
+  ).padStart(2, '0')}`;
+
+  // Combine campus calendar events with drive-linked interview rounds scheduled on dates
+  const mergedEvents = useMemo<StudentEvent[]>(() => {
+    const list: StudentEvent[] = [...events];
+    for (const iv of interviews) {
+      if (!iv.scheduleDate) continue;
+      const alreadyOnCalendar = events.some(
+        (e) =>
+          e.date === iv.scheduleDate &&
+          ((iv.driveId && e.driveId === iv.driveId) ||
+            e.title.toLowerCase().includes(iv.companyName.toLowerCase()))
+      );
+      if (!alreadyOnCalendar) {
+        list.push({
+          id: `iv-${iv.id}`,
+          date: iv.scheduleDate,
+          title: `${iv.companyName} — ${iv.currentStageName}`,
+          kind: 'interview',
+          eventType: 'technical_interview',
+          status: iv.calendarStatus ?? 'scheduled',
+          driveId: iv.driveId,
+          companyName: iv.companyName,
+          startTime: iv.startTime,
+          endTime: iv.endTime,
+          time: iv.startTime && iv.endTime ? `${iv.startTime} - ${iv.endTime}` : 'Scheduled Round',
+          locationOrLink: iv.venueOrLink || 'Venue TBA',
+          color: 'blue',
+          source: 'interview',
+        });
+      }
+    }
+    return list
+      .filter((ev) => {
+        if (typeFilter === 'ALL') return true;
+        if (typeFilter === 'interview') {
+          return ev.source === 'interview' || ev.eventType === 'technical_interview' || ev.eventType === 'hr_interview';
+        }
+        return ev.eventType === typeFilter;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }, [events, interviews, typeFilter]);
+
+  const agendaEvents = useMemo(
+    () => (selectedDay ? mergedEvents.filter((e) => e.date === selectedDay) : mergedEvents),
+    [mergedEvents, selectedDay]
+  );
 
   const monthLabel = useMemo(
     () => new Date(cursor.year, cursor.month, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }),
@@ -1154,7 +1530,7 @@ function Calendar() {
   );
 
   const daysInMonth = new Date(cursor.year, cursor.month + 1, 0).getDate();
-  const firstDayOffset = (new Date(cursor.year, cursor.month, 1).getDay() + 6) % 7; // Mon=0
+  const firstDayOffset = (new Date(cursor.year, cursor.month, 1).getDay() + 6) % 7;
 
   const prevMonth = () =>
     setCursor((c) => (c.month === 0 ? { year: c.year - 1, month: 11 } : { year: c.year, month: c.month - 1 }));
@@ -1163,11 +1539,38 @@ function Calendar() {
 
   return (
     <>
-      <PageHeader
-        kicker="STAY ORGANIZED"
-        title="Calendar & notifications"
-        description="Live interview schedules, pre-placement talks, and placement alerts."
-        action={
+      <div className="toolbar" style={{ justifyContent: 'space-between' }}>
+        <div className="segmented">
+          {(
+            [
+              { id: 'ALL', label: 'All Work' },
+              { id: 'interview', label: 'Interviews' },
+              { id: 'online_test', label: 'Tests' },
+              { id: 'pre_placement_talk', label: 'Talks' },
+              { id: 'hackathon', label: 'Hackathons' },
+              { id: 'deadline', label: 'Deadlines' },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={typeFilter === f.id ? 'selected' : ''}
+              onClick={() => setTypeFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <StudentButton
+            variant="outline"
+            onClick={() => {
+              setCursor({ year: today.getFullYear(), month: today.getMonth() });
+              setSelectedDay('');
+            }}
+          >
+            Today
+          </StudentButton>
           <div className="segmented">
             {(['Month', 'List'] as const).map((x) => (
               <button
@@ -1180,18 +1583,25 @@ function Calendar() {
               </button>
             ))}
           </div>
-        }
-      />
+        </div>
+      </div>
+
       <div className="calendar-layout">
         <div className="card calendar-card">
           <div className="calendar-head">
             <div>
               <h2>{monthLabel}</h2>
               <p>
-                {view} view • {events.length} total scheduled events
+                {mergedEvents.length} scheduled item{mergedEvents.length === 1 ? '' : 's'}
+                {selectedDay ? ` • Filtering ${selectedDay}` : ''}
               </p>
             </div>
-            <div className="calendar-arrows">
+            <div className="calendar-arrows" style={{ display: 'flex', gap: 6 }}>
+              {selectedDay && (
+                <StudentButton variant="outline" onClick={() => setSelectedDay('')}>
+                  All Dates
+                </StudentButton>
+              )}
               <button type="button" onClick={prevMonth} aria-label="Previous month">
                 ‹
               </button>
@@ -1200,6 +1610,7 @@ function Calendar() {
               </button>
             </div>
           </div>
+
           {view === 'Month' ? (
             <>
               <div className="weekdays">
@@ -1216,33 +1627,60 @@ function Calendar() {
                     2,
                     '0'
                   )}`;
-                  const dayEvents = events.filter((e) => e.date === iso);
+                  const dayEvents = mergedEvents.filter((e) => e.date === iso);
+                  const isToday = iso === todayIso;
+                  const isSelected = iso === selectedDay;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={iso}
-                      className={`calendar-day ${dayEvents.length > 0 ? 'has-event' : ''}`}
-                      title={dayEvents.map((ev) => `${ev.time} ${ev.title}`).join(' | ')}
+                      onClick={() => setSelectedDay((prev) => (prev === iso ? '' : iso))}
+                      className={`calendar-day ${dayEvents.length > 0 ? 'has-event' : ''} ${
+                        isToday ? 'is-today' : ''
+                      } ${isSelected ? 'is-selected' : ''}`}
                     >
-                      <span>{day}</span>
+                      <span className="cal-day-num">{day}</span>
                       {dayEvents.length > 0 && (
-                        <div style={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
-                          {dayEvents.slice(0, 3).map((ev) => (
-                            <i key={ev.id} className={ev.color} />
+                        <div className="cal-day-pills">
+                          {dayEvents.slice(0, 2).map((ev) => (
+                            <span
+                              key={ev.id}
+                              className={`cal-event-pill ${
+                                ev.status === 'rescheduled'
+                                  ? 'rescheduled'
+                                  : ev.source === 'interview' || ev.eventType?.includes('interview')
+                                  ? 'interview'
+                                  : ''
+                              }`}
+                              title={`${ev.time} ${ev.title}`}
+                            >
+                              {ev.title}
+                            </span>
                           ))}
+                          {dayEvents.length > 2 && (
+                            <span style={{ fontSize: 10, fontWeight: 700, color: '#1d4ed8' }}>
+                              +{dayEvents.length - 2} more
+                            </span>
+                          )}
                         </div>
                       )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             </>
           ) : (
             <div className="week-view">
-              {events.length === 0 ? (
-                <Empty title="No scheduled events" text="Upcoming tests and interviews will show up here." />
+              {agendaEvents.length === 0 ? (
+                <Empty title="No scheduled events" text="Assigned tests, interviews, and campus talks appear here." />
               ) : (
-                events.map((e) => (
-                  <div className="week-event" key={e.id}>
+                agendaEvents.map((e) => (
+                  <div
+                    className="week-event"
+                    key={e.id}
+                    onClick={() => setActiveEvent(e)}
+                    style={{ cursor: 'pointer' }}
+                  >
                     <b>{new Date(e.date).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}</b>
                     <span className={e.color}>{e.title}</span>
                     <small>
@@ -1258,36 +1696,107 @@ function Calendar() {
         <div className="card notification-card">
           <div className="card-head">
             <div>
-              <h2>Notifications</h2>
-              <p>Live automated updates</p>
+              <h2>{selectedDay ? `Schedule for ${selectedDay}` : 'Scheduled Work & Interviews'}</h2>
+              <p>Tests, interviews, and drive rounds synced to your calendar</p>
             </div>
-            <span className="unread-label">{notifications.filter((x) => !x.isRead).length} unread</span>
+            <span className="tag blue">{agendaEvents.length}</span>
           </div>
-          {notifications.length === 0 ? (
-            <Empty title="No notifications" text="You're all caught up." />
+          {agendaEvents.length === 0 ? (
+            <Empty
+              title={selectedDay ? 'No work scheduled on this day' : 'No upcoming work scheduled'}
+              text="Interviews, online assessments, and placement talks assigned to you appear here."
+            />
           ) : (
-            notifications.map((n) => (
-              <button
-                type="button"
-                className={`notification ${!n.isRead ? 'new' : ''}`}
-                key={n.id}
-                onClick={() => void markRead(n.id)}
-              >
-                <div className="notification-icon opportunity">
-                  <Bell size={16} />
-                </div>
-                <div>
-                  <b>{n.title}</b>
-                  <p>{n.message}</p>
-                  <small>
-                    {new Date(n.createdAt).toLocaleString('en-IN')} • {n.category}
-                  </small>
-                </div>
-              </button>
-            ))
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {agendaEvents.map((ev) => {
+                const isUrl = /^https?:\/\//i.test(ev.locationOrLink || '');
+                return (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => setActiveEvent(ev)}
+                    style={{
+                      textAlign: 'left',
+                      width: '100%',
+                      padding: 12,
+                      borderRadius: 10,
+                      border: '1px solid #e2e8f0',
+                      background: '#f8fafc',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <b style={{ fontSize: 13.5, color: '#0b1e3d' }}>{ev.title}</b>
+                      <span className={`tag ${ev.status === 'rescheduled' ? 'orange' : 'blue'}`}>
+                        {ev.status || ev.kind}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
+                      {ev.date} • {ev.time}
+                    </div>
+                    <div style={{ fontSize: 12, color: '#1d4ed8', marginTop: 2, display: 'flex', alignItems: 'center', gap: 5 }}>
+                      {isUrl ? <Video size={13} /> : <MapPin size={13} />}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {ev.locationOrLink}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       </div>
+
+      {activeEvent && (
+        <div
+          className="ach-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setActiveEvent(null)}
+        >
+          <div className="ach-modal-card" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+            <div className="ach-modal-top">
+              <span className={`tag ${activeEvent.status === 'rescheduled' ? 'orange' : 'blue'}`}>
+                {activeEvent.status || activeEvent.kind}
+              </span>
+              <button
+                type="button"
+                className="ach-icon-ctrl"
+                onClick={() => setActiveEvent(null)}
+                aria-label="Close event details"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <h2 style={{ marginTop: 10 }}>{activeEvent.title}</h2>
+            {activeEvent.companyName && (
+              <p style={{ margin: '4px 0 0', color: '#475569', fontSize: 13 }}>{activeEvent.companyName}</p>
+            )}
+            <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+              <div>
+                <CalendarDays size={14} style={{ display: 'inline', marginRight: 6 }} />
+                <b>Date:</b> {activeEvent.date}
+              </div>
+              <div>
+                <Clock size={14} style={{ display: 'inline', marginRight: 6 }} />
+                <b>Time:</b> {activeEvent.time}
+              </div>
+              <div>
+                <MapPin size={14} style={{ display: 'inline', marginRight: 6 }} />
+                <b>Venue / Link:</b>{' '}
+                {/^https?:\/\//i.test(activeEvent.locationOrLink) ? (
+                  <a href={activeEvent.locationOrLink} target="_blank" rel="noreferrer" className="text-link">
+                    {activeEvent.locationOrLink}
+                  </a>
+                ) : (
+                  activeEvent.locationOrLink
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -1650,23 +2159,14 @@ function HackathonCardsGrid({ list }: { list: StudentHackathon[] }) {
 
 function Eligibility() {
   const { profile, opportunities } = useStudentWorkspace();
-  const { batches } = useSystemConfig();
   const navigate = useNavigate();
-  const [cgpa, setCgpa] = useState(profile?.cgpa ?? 0);
-  const [batch, setBatch] = useState<string>(profile?.batch ?? batches[0] ?? '1st Year');
-  const [backlogs, setBacklogs] = useState(profile?.activeBacklogs ?? 0);
-  const [tenth, setTenth] = useState(profile?.tenthPercent ?? 0);
-  const [twelfth, setTwelfth] = useState(profile?.twelfthPercent ?? 0);
 
-  useEffect(() => {
-    if (profile) {
-      setCgpa(profile.cgpa);
-      setBatch(profile.batch);
-      setBacklogs(profile.activeBacklogs);
-      setTenth(profile.tenthPercent);
-      setTwelfth(profile.twelfthPercent);
-    }
-  }, [profile]);
+  const cgpa = profile?.cgpa ?? 0;
+  const batch = profile?.batch ?? 'Not assigned';
+  const department = profile?.department || profile?.branch || 'Not assigned';
+  const backlogs = profile?.activeBacklogs ?? 0;
+  const tenth = profile?.tenthPercent ?? 0;
+  const twelfth = profile?.twelfthPercent ?? 0;
 
   const evaluated = opportunities.map((o) => ({
     opportunity: o,
@@ -1674,7 +2174,7 @@ function Eligibility() {
       cgpa,
       activeBacklogs: backlogs,
       batch,
-      department: profile?.department || profile?.branch,
+      department,
       tenthPercent: tenth,
       twelfthPercent: twelfth,
       placementStatus: profile?.placementStatus,
@@ -1683,13 +2183,18 @@ function Eligibility() {
 
   const eligibleCount = evaluated.filter((e) => e.eligible).length;
   const anyEligible = eligibleCount > 0;
+  const lockedStyle = {
+    backgroundColor: '#f1f5f9',
+    color: '#475569',
+    cursor: 'not-allowed',
+  } as const;
 
   return (
     <>
       <PageHeader
         kicker="KNOW YOUR FIT"
         title="Eligibility checker"
-        description="Dynamically evaluated against every live company slot criteria."
+        description="Evaluated automatically against every live company slot using your Admin-verified record."
         action={
           <StudentButton onClick={() => navigate('/opportunities')}>
             <BriefcaseBusiness size={16} /> View open slots
@@ -1700,64 +2205,39 @@ function Eligibility() {
         <div className="card form-card">
           <div className="card-head">
             <div>
-              <h2>Simulation inputs</h2>
-              <p>Pre-filled from your verified student record.</p>
+              <h2>Verified Academic Record (Admin-Managed)</h2>
+              <p>Read-only metrics maintained by the Placement Cell Admin.</p>
             </div>
             <span className="verified">
               <CheckCircle2 size={15} /> {profile?.verificationStatus ?? 'pending'}
             </span>
           </div>
           <label>
-            Current CGPA
-            <input
-              type="number"
-              min="0"
-              max="10"
-              step="0.01"
-              value={cgpa}
-              onChange={(e) => setCgpa(Number(e.target.value))}
-            />
-          </label>
-          <label>
-            Academic batch
-            <select value={batch} onChange={(e) => setBatch(e.target.value)}>
-              {batch && !batches.includes(batch) && <option value={batch}>{batch}</option>}
-              {batches.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Active backlogs
-            <input
-              type="number"
-              min="0"
-              value={backlogs}
-              onChange={(e) => setBacklogs(Number(e.target.value))}
-            />
+            Current CGPA (Admin-Managed)
+            <input value={cgpa} disabled style={lockedStyle} />
           </label>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <label>
-              10th %
-              <input
-                type="number"
-                min="0"
-                max="100"
-                value={tenth}
-                onChange={(e) => setTenth(Number(e.target.value))}
-              />
+              Academic batch (Admin-Assigned)
+              <input value={batch} disabled style={lockedStyle} />
             </label>
             <label>
-              12th %
-              <input
-                type="number"
-                min="0"
-                max="100"
-                value={twelfth}
-                onChange={(e) => setTwelfth(Number(e.target.value))}
-              />
+              Department (Admin-Assigned)
+              <input value={department} disabled style={lockedStyle} />
+            </label>
+          </div>
+          <label>
+            Active backlogs (Admin-Managed)
+            <input value={backlogs} disabled style={lockedStyle} />
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <label>
+              10th % (Admin-Managed)
+              <input value={`${tenth}%`} disabled style={lockedStyle} />
+            </label>
+            <label>
+              12th % (Admin-Managed)
+              <input value={`${twelfth}%`} disabled style={lockedStyle} />
             </label>
           </div>
         </div>
@@ -1772,8 +2252,8 @@ function Eligibility() {
             {opportunities.length === 0
               ? 'No open company slots have been published yet.'
               : anyEligible
-              ? 'Your academic metrics satisfy the criteria for the slots highlighted below.'
-              : 'Adjust inputs or improve academic metrics to unlock active slots.'}
+              ? 'Your verified academic metrics satisfy the criteria for the slots highlighted below.'
+              : 'Your verified academic metrics do not currently satisfy the open slot thresholds.'}
           </p>
         </div>
       </div>
@@ -1820,7 +2300,8 @@ function Profile() {
   const [customValues, setCustomValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [previewResumeOpen, setPreviewResumeOpen] = useState(false);
+  const [certUploading, setCertUploading] = useState<'tenth' | 'twelfth' | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{ title: string; fileName: string; url: string } | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
   const [isError, setIsError] = useState(false);
 
@@ -1882,13 +2363,7 @@ function Profile() {
         ? {
             ...prev,
             [name]:
-              name === 'activeBacklogs' ||
-              name === 'tenthPercent' ||
-              name === 'twelfthPercent' ||
-              name === 'projectsCount' ||
-              name === 'certificationsCount'
-                ? Number(value)
-                : value,
+              name === 'projectsCount' || name === 'certificationsCount' ? Number(value) : value,
           }
         : prev
     );
@@ -1902,14 +2377,10 @@ function Profile() {
     try {
       const { githubUrl, linkedinUrl, ...extraCustom } = customValues;
       const updated = await updateStudentProfile({
-        fullName: form.fullName,
         phone: form.phone,
         section: form.section,
         degree: form.degree,
         university: form.university,
-        activeBacklogs: Number(form.activeBacklogs),
-        tenthPercent: Number(form.tenthPercent),
-        twelfthPercent: Number(form.twelfthPercent),
         projectsCount: Number(form.projectsCount ?? 0),
         certificationsCount: Number(form.certificationsCount ?? 0),
         skills: skillsInput
@@ -1962,6 +2433,36 @@ function Profile() {
     }
   };
 
+  const handleCertUpload = async (kind: 'tenth' | 'twelfth', e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+      setIsError(true);
+      setStatusMsg('Only PDF (.pdf) certificate files are accepted.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setIsError(true);
+      setStatusMsg('Certificate PDF exceeds the 10 MB maximum file size.');
+      return;
+    }
+    setCertUploading(kind);
+    setStatusMsg('');
+    setIsError(false);
+    try {
+      const updated = await uploadStudentCertificate(kind, file);
+      setProfile(updated);
+      setForm(updated);
+      setStatusMsg(`${kind === 'tenth' ? '10th' : '12th'} marksheet PDF uploaded.`);
+    } catch (err) {
+      setIsError(true);
+      setStatusMsg(err instanceof Error ? err.message : 'Certificate upload failed');
+    } finally {
+      setCertUploading(null);
+    }
+  };
+
   return (
     <>
       <PageHeader
@@ -1993,16 +2494,30 @@ function Profile() {
               <h3>Personal information</h3>
               <div className="input-grid">
                 <label>
-                  Full name
-                  <input name="fullName" value={form.fullName} onChange={handleField} />
+                  Full name (Admin-Assigned)
+                  <input
+                    value={form.fullName}
+                    disabled
+                    title="Full name is maintained by the Placement Cell Admin."
+                    style={{ backgroundColor: '#f1f5f9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label>
-                  Roll number
-                  <input value={form.rollNumber} disabled />
+                  UAI ID / Roll Number (Admin-Assigned)
+                  <input
+                    value={form.rollNumber}
+                    disabled
+                    title="UAI ID / Roll Number is maintained by the Placement Cell Admin."
+                    style={{ backgroundColor: '#f1f5f9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label>
                   Email address
-                  <input value={form.email} disabled />
+                  <input
+                    value={form.email}
+                    disabled
+                    style={{ backgroundColor: '#f1f5f9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label>
                   Phone number
@@ -2051,37 +2566,30 @@ function Profile() {
                   />
                 </label>
                 <label>
-                  Active backlogs
+                  Active backlogs (Admin-Managed)
                   <input
-                    name="activeBacklogs"
-                    type="number"
-                    min="0"
                     value={form.activeBacklogs}
-                    onChange={handleField}
+                    disabled
+                    title="Active backlogs are verified and updated exclusively by the Placement Cell Admin."
+                    style={{ backgroundColor: '#f1f5f9', color: '#475569', cursor: 'not-allowed' }}
                   />
                 </label>
                 <label>
-                  10th %
+                  10th % (Admin-Managed)
                   <input
-                    name="tenthPercent"
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    max="100"
                     value={form.tenthPercent}
-                    onChange={handleField}
+                    disabled
+                    title="10th percentage is verified and updated exclusively by the Placement Cell Admin."
+                    style={{ backgroundColor: '#f1f5f9', color: '#475569', cursor: 'not-allowed' }}
                   />
                 </label>
                 <label>
-                  12th %
+                  12th % (Admin-Managed)
                   <input
-                    name="twelfthPercent"
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    max="100"
                     value={form.twelfthPercent}
-                    onChange={handleField}
+                    disabled
+                    title="12th percentage is verified and updated exclusively by the Placement Cell Admin."
+                    style={{ backgroundColor: '#f1f5f9', color: '#475569', cursor: 'not-allowed' }}
                   />
                 </label>
                 <label>
@@ -2152,7 +2660,7 @@ function Profile() {
               >
                 <strong>{completion}%</strong>
               </div>
-              <p>Keep academic scores and resume updated for recruiter slot matching.</p>
+              <p>Keep academic scores, certificates, and resume updated for recruiter slot matching.</p>
               <div className="strength-line">
                 <span>Placement status</span>
                 <b>{form.placementStatus.replace('_', ' ')}</b>
@@ -2178,13 +2686,24 @@ function Profile() {
                       type="button"
                       className="text-link"
                       style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                      onClick={() => setPreviewResumeOpen(true)}
+                      onClick={() =>
+                        setPreviewDoc({
+                          title: 'Default Profile Resume PDF',
+                          fileName: `${form.rollNumber || 'student'}_resume.pdf`,
+                          url: form.resumeUrl!,
+                        })
+                      }
                     >
                       <Eye size={13} /> Preview PDF
                     </button>
-                    <a href={form.resumeUrl} target="_blank" rel="noreferrer" className="text-link">
-                      Open in new tab
-                    </a>
+                    <button
+                      type="button"
+                      className="text-link"
+                      style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      onClick={() => void downloadPdfFile(form.resumeUrl!, `${form.rollNumber || 'student'}_resume.pdf`)}
+                    >
+                      <Download size={13} /> Download
+                    </button>
                   </div>
                 )}
               </div>
@@ -2193,15 +2712,104 @@ function Profile() {
                 <input type="file" accept=".pdf,application/pdf" onChange={(e) => void handleResumeUpload(e)} />
               </label>
             </div>
+
+            <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <h2 style={{ margin: 0, fontSize: 15 }}>Academic Certificates (PDF)</h2>
+              {(
+                [
+                  {
+                    kind: 'tenth' as const,
+                    label: '10th Certificate / Marksheet',
+                    url: form.tenthCertificateUrl,
+                    path: form.tenthCertificateStoragePath,
+                    fileName: `${form.rollNumber || 'student'}_10th_certificate.pdf`,
+                  },
+                  {
+                    kind: 'twelfth' as const,
+                    label: '12th Certificate / Marksheet',
+                    url: form.twelfthCertificateUrl,
+                    path: form.twelfthCertificateStoragePath,
+                    fileName: `${form.rollNumber || 'student'}_12th_certificate.pdf`,
+                  },
+                ]
+              ).map((cert) => (
+                <div
+                  key={cert.kind}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: 10,
+                    borderRadius: 10,
+                    border: '1px solid #e2e8f0',
+                    background: '#f8fafc',
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <b style={{ display: 'block', fontSize: 12.5, color: '#0b1e3d' }}>{cert.label}</b>
+                    <small
+                      style={{
+                        display: 'block',
+                        color: '#64748b',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {certUploading === cert.kind
+                        ? 'Uploading PDF...'
+                        : cert.path
+                        ? 'PDF uploaded'
+                        : 'No certificate uploaded'}
+                    </small>
+                    {isSafeHttpPdfUrl(cert.url) && (
+                      <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="text-link"
+                          style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          onClick={() =>
+                            setPreviewDoc({
+                              title: cert.label,
+                              fileName: cert.fileName,
+                              url: cert.url!,
+                            })
+                          }
+                        >
+                          <Eye size={12} /> View PDF
+                        </button>
+                        <button
+                          type="button"
+                          className="text-link"
+                          style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          onClick={() => void downloadPdfFile(cert.url!, cert.fileName)}
+                        >
+                          <Download size={12} /> Download
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <label className="upload-link" style={{ position: 'static', fontSize: 11, padding: '5px 10px' }}>
+                    {certUploading === cert.kind ? 'Uploading...' : 'Upload PDF'}
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      onChange={(e) => void handleCertUpload(cert.kind, e)}
+                    />
+                  </label>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </form>
       <PdfPreviewModal
-        open={previewResumeOpen}
-        onClose={() => setPreviewResumeOpen(false)}
-        title="Default Profile Resume PDF"
-        fileName="default_profile_resume.pdf"
-        url={form.resumeUrl}
+        open={Boolean(previewDoc)}
+        onClose={() => setPreviewDoc(null)}
+        title={previewDoc?.title || 'Document Preview'}
+        fileName={previewDoc?.fileName || 'document.pdf'}
+        url={previewDoc?.url}
       />
       {statusMsg && (
         <div className={`toast ${isError ? 'error' : ''}`}>
@@ -2353,14 +2961,40 @@ function Preparation() {
               background: '#f8fafc',
             }}
           >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '10px 14px',
+                background: '#ffffff',
+                borderBottom: '1px solid #e2e8f0',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: '#0b1e3d' }}>
+                <FileText size={15} color="#1d4ed8" />
+                {g.attachmentFileName || g.title || 'Placement Guidelines.pdf'}
+              </span>
+              <StudentButton
+                onClick={() =>
+                  void downloadPdfFile(
+                    g.attachmentUrl!,
+                    g.attachmentFileName || `${g.title || 'placement_guidelines'}.pdf`
+                  )
+                }
+              >
+                <Download size={14} /> Download PDF
+              </StudentButton>
+            </div>
             <iframe
-              src={`${g.attachmentUrl}#toolbar=0&navpanes=0&scrollbar=1`}
+              src={withoutPdfSidebarUrl(g.attachmentUrl!)}
               title={g.title || 'Placement Guidelines PDF'}
               style={{
                 display: 'block',
                 width: '100%',
-                height: 'calc(100vh - 150px)',
-                minHeight: 620,
+                height: 'calc(100vh - 190px)',
+                minHeight: 600,
                 border: 0,
               }}
             />
@@ -2503,6 +3137,7 @@ export function StudentPortalApp() {
   const [opportunities, setOpportunities] = useState<StudentOpportunity[]>([]);
   const [applications, setApplications] = useState<Application[]>([]);
   const [pipeline, setPipeline] = useState<CandidatePipelineItem[]>([]);
+  const [interviews, setInterviews] = useState<StudentInterviewItem[]>([]);
   const [events, setEvents] = useState<StudentEvent[]>([]);
   const [notifications, setNotifications] = useState<StudentNotification[]>([]);
   const [hackathons, setHackathons] = useState<StudentHackathon[]>([]);
@@ -2522,6 +3157,7 @@ export function StudentPortalApp() {
         fetchStudentOpportunities(),
         fetchStudentApplications(),
         fetchStudentPipeline(),
+        fetchStudentInterviews(),
         fetchStudentEvents(),
         fetchStudentNotifications(),
         fetchStudentHackathons(),
@@ -2529,11 +3165,12 @@ export function StudentPortalApp() {
         fetchStudentAchievements(),
         fetchPublishedGuidelines(),
       ]);
-      const [profR, opsR, appsR, pipeR, evtsR, notifsR, hacksR, regsR, achsR, guidesR] = results;
+      const [profR, opsR, appsR, pipeR, ivR, evtsR, notifsR, hacksR, regsR, achsR, guidesR] = results;
       if (profR.status === 'fulfilled') setProfile(profR.value);
       if (opsR.status === 'fulfilled') setOpportunities(opsR.value);
       if (appsR.status === 'fulfilled') setApplications(appsR.value);
       if (pipeR.status === 'fulfilled') setPipeline(pipeR.value);
+      if (ivR.status === 'fulfilled') setInterviews(ivR.value);
       if (evtsR.status === 'fulfilled') setEvents(evtsR.value);
       if (notifsR.status === 'fulfilled') setNotifications(notifsR.value);
       if (hacksR.status === 'fulfilled') setHackathons(hacksR.value);
@@ -2545,7 +3182,7 @@ export function StudentPortalApp() {
         const msg = profR.reason instanceof Error ? profR.reason.message : 'Failed to load student profile';
         setError(msg);
       } else {
-        const firstSecondaryErr = [opsR, appsR, pipeR, evtsR, hacksR, guidesR].find(
+        const firstSecondaryErr = [opsR, appsR, pipeR, ivR, evtsR, hacksR, guidesR].find(
           (r) => r.status === 'rejected'
         ) as PromiseRejectedResult | undefined;
         if (firstSecondaryErr) {
@@ -2581,6 +3218,7 @@ export function StudentPortalApp() {
     opportunities,
     applications,
     pipeline,
+    interviews,
     events,
     notifications,
     hackathons,
@@ -2610,6 +3248,7 @@ export function StudentPortalApp() {
               <Route path="/" element={<Dashboard />} />
               <Route path="/login" element={<Navigate to="/" replace />} />
               <Route path="/opportunities" element={<Opportunities />} />
+              <Route path="/interviews" element={<Interviews />} />
               <Route path="/calendar" element={<Calendar />} />
               <Route path="/notifications" element={<StudentNotifications />} />
               <Route path="/hackathons" element={<Navigate to="/opportunities?tab=hackathons" replace />} />

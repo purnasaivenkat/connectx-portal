@@ -74,7 +74,6 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Email Automation', to: '/email-automation', icon: Mail, permission: 'emails:read' },
       { label: 'Calendar & Scheduling', to: '/calendar', icon: CalendarDays, permission: 'calendar:read' },
       { label: 'Analytics & Reports', to: '/analytics', icon: BarChart3, permission: 'analytics:read' },
-      { label: 'Notifications', to: '/notifications', icon: Bell, permission: 'dashboard:view' },
     ],
   },
   {

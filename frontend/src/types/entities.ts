@@ -38,6 +38,10 @@ export interface StudentRecord {
   resumeUrl?: string;
   resumeStoragePath?: string;
   resumeUpdatedAt?: string;
+  tenthCertificateUrl?: string;
+  tenthCertificateStoragePath?: string;
+  twelfthCertificateUrl?: string;
+  twelfthCertificateStoragePath?: string;
   verificationStatus: VerificationStatus;
   placementStatus: PlacementStatus;
   placedCompanyName?: string;
@@ -290,6 +294,38 @@ export interface CandidatePipelineItem {
   offerCtcLpa?: number;
   offerReleasedAt?: string;
   stageHistory: CandidateStageHistory[];
+  updatedAt: string;
+}
+
+export interface StudentInterviewItem {
+  id: string;
+  pipelineId?: string;
+  applicationId: string;
+  driveId: string;
+  driveTitle: string;
+  roleName: string;
+  companyName: string;
+  companyLogoUrl?: string;
+  currentStageId?: string;
+  currentStageName: string;
+  stageOrder: number;
+  stageType: string;
+  stageStatus: CandidateStageStatus;
+  overallStatus: OverallSelectionStatus;
+  score?: number;
+  interviewerNotes?: string;
+  scheduleDate?: string;
+  startTime?: string;
+  endTime?: string;
+  venueOrLink?: string;
+  calendarEventTitle?: string;
+  calendarStatus?: 'scheduled' | 'completed' | 'rescheduled' | 'cancelled';
+  stages: Array<{
+    stageId: string;
+    stageName: string;
+    stageOrder: number;
+    stageType: string;
+  }>;
   updatedAt: string;
 }
 

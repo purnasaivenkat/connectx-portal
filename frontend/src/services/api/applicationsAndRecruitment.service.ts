@@ -414,6 +414,13 @@ export const recruitmentService = {
     return simulateLatency(mockStore.pipeline);
   },
 
+  async listMyInterviews(): Promise<import('@/types').StudentInterviewItem[]> {
+    if (!API_CONFIG.useMockApi) {
+      return apiRequest<import('@/types').StudentInterviewItem[]>('/recruitment/interviews/me');
+    }
+    return simulateLatency([]);
+  },
+
   async respondToOffer(
     id: string,
     action: 'offer_accepted' | 'offer_declined'

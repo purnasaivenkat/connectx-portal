@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { guidelinesService } from '@/services/api';
 import { formatDate } from '@/utils/formatters';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader, PdfPreviewModal, isSafeHttpPdfUrl } from '@/components/ui';
+import { downloadPdfFile } from '@/components/ui/PdfPreviewModal';
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
@@ -263,13 +264,18 @@ export function PlacementGuidelinesPage() {
                               >
                                 <Eye className="h-3 w-3" /> View PDF
                               </button>
-                              <a
-                                href={item.attachmentUrl}
-                                download={item.attachmentFileName}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void downloadPdfFile(
+                                    item.attachmentUrl!,
+                                    item.attachmentFileName || `${item.title || 'placement_guidelines'}.pdf`
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                               >
                                 <Download className="h-3 w-3" /> Download
-                              </a>
+                              </button>
                             </>
                           )}
                         </span>

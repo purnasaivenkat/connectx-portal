@@ -358,12 +358,15 @@ export function StudentManagementPage() {
         email: parts[2] || undefined,
         section: parts[3] || undefined,
         cgpa: parts[4] ? Number(parts[4]) : undefined,
-        password: parts[5] || undefined,
+        activeBacklogs: parts[5] !== undefined && parts[5] !== '' ? Number(parts[5]) : undefined,
+        tenthPercent: parts[6] !== undefined && parts[6] !== '' ? Number(parts[6]) : undefined,
+        twelfthPercent: parts[7] !== undefined && parts[7] !== '' ? Number(parts[7]) : undefined,
+        password: parts[8] || undefined,
       });
     }
 
     if (rows.length === 0) {
-      setError('No valid rows found. Format: roll_number, full_name, email, section, cgpa');
+      setError('No valid rows found. Format: roll_number, full_name, email, section, cgpa, active_backlogs, tenth_percent, twelfth_percent');
       return;
     }
 
@@ -470,6 +473,8 @@ export function StudentManagementPage() {
                       Section: s.section || '',
                       CGPA: s.cgpa,
                       Backlogs: s.activeBacklogs,
+                      TenthPercent: s.tenthPercent,
+                      TwelfthPercent: s.twelfthPercent,
                       Verification: s.verificationStatus,
                       Placement: s.placementStatus,
                       PlacedCompany: s.placedCompanyName ?? '',
@@ -622,7 +627,7 @@ export function StudentManagementPage() {
                   <th className="px-4 py-3.5">Roll No</th>
                   <th className="px-4 py-3.5">Student</th>
                   <th className="px-4 py-3.5">Cohort / Dept</th>
-                  <th className="px-4 py-3.5">CGPA / Backlogs</th>
+                  <th className="px-4 py-3.5">Academics (CGPA · 10th · 12th)</th>
                   <th className="px-4 py-3.5">Verification</th>
                   <th className="px-4 py-3.5">Placement</th>
                   <th className="px-4 py-3.5 text-right">Actions</th>
@@ -646,8 +651,14 @@ export function StudentManagementPage() {
                       </p>
                     </td>
                     <td className="px-4 py-3.5 text-xs">
-                      <span className="font-semibold text-uai-navy">{student.cgpa.toFixed(2)}</span>
-                      <span className="ml-1.5 text-slate-500">({student.activeBacklogs} BL)</span>
+                      <div>
+                        <span className="font-semibold text-uai-navy">{student.cgpa.toFixed(2)} CGPA</span>
+                        <span className="ml-1.5 text-slate-500">({student.activeBacklogs} BL)</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        10th: <b className="text-slate-700">{student.tenthPercent}%</b> · 12th:{' '}
+                        <b className="text-slate-700">{student.twelfthPercent}%</b>
+                      </p>
                     </td>
                     <td className="px-4 py-3.5">
                       {student.verificationStatus === 'verified' ? (
@@ -847,41 +858,92 @@ export function StudentManagementPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3">
-              <div>
-                <p className="text-xs font-semibold text-uai-navy">Default PDF Resume</p>
-                <p className="text-xs text-slate-500">Updated {formatDate(selectedStudent.updatedAt)}</p>
+            <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-uai-navy">Default PDF Resume</p>
+                  <p className="text-xs text-slate-500">Updated {formatDate(selectedStudent.updatedAt)}</p>
+                </div>
+                {selectedStudent.resumeUrl && selectedStudent.resumeUrl.startsWith('http') ? (
+                  <a
+                    href={selectedStudent.resumeUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-uai-royal hover:underline"
+                  >
+                    Open PDF Resume <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                ) : (
+                  <span className="text-xs text-slate-500">No PDF uploaded yet</span>
+                )}
               </div>
-              {selectedStudent.resumeUrl && selectedStudent.resumeUrl.startsWith('http') ? (
-                <a
-                  href={selectedStudent.resumeUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-uai-royal hover:underline"
-                >
-                  Open PDF Resume <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              ) : (
-                <span className="text-xs text-slate-500">No PDF uploaded yet</span>
-              )}
+              <div className="grid grid-cols-1 gap-2 border-t border-slate-100 pt-2 sm:grid-cols-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-600">10th Certificate PDF:</span>
+                  {selectedStudent.tenthCertificateUrl && selectedStudent.tenthCertificateUrl.startsWith('http') ? (
+                    <a
+                      href={selectedStudent.tenthCertificateUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-uai-royal hover:underline"
+                    >
+                      View PDF <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ) : (
+                    <span className="text-slate-400">Not uploaded</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-600">12th Certificate PDF:</span>
+                  {selectedStudent.twelfthCertificateUrl && selectedStudent.twelfthCertificateUrl.startsWith('http') ? (
+                    <a
+                      href={selectedStudent.twelfthCertificateUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-uai-royal hover:underline"
+                    >
+                      View PDF <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ) : (
+                    <span className="text-slate-400">Not uploaded</span>
+                  )}
+                </div>
+              </div>
             </div>
 
-            {can('students:verify') && (
+            {(can('students:write') || can('students:verify')) && (
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void handleVerify(selectedStudent, 'flagged')}
-                >
-                  <AlertTriangle className="h-3.5 w-3.5 text-rose-600" /> Flag Issue
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => void handleVerify(selectedStudent, 'verified')}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" /> Approve &amp; Verify
-                </Button>
+                {can('students:write') && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const target = selectedStudent;
+                      setSelectedStudent(null);
+                      openEditModal(target);
+                    }}
+                  >
+                    <Edit3 className="h-3.5 w-3.5" /> Edit Academics &amp; Profile
+                  </Button>
+                )}
+                {can('students:verify') && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleVerify(selectedStudent, 'flagged')}
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5 text-rose-600" /> Flag Issue
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => void handleVerify(selectedStudent, 'verified')}
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" /> Approve &amp; Verify
+                    </Button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -984,6 +1046,30 @@ export function StudentManagementPage() {
                 min={0}
                 value={createForm.activeBacklogs}
                 onChange={(e) => setCreateForm({ ...createForm, activeBacklogs: Number(e.target.value) })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">10th %</label>
+              <input
+                type="number"
+                step="0.1"
+                min={0}
+                max={100}
+                value={createForm.tenthPercent}
+                onChange={(e) => setCreateForm({ ...createForm, tenthPercent: Number(e.target.value) })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">12th %</label>
+              <input
+                type="number"
+                step="0.1"
+                min={0}
+                max={100}
+                value={createForm.twelfthPercent}
+                onChange={(e) => setCreateForm({ ...createForm, twelfthPercent: Number(e.target.value) })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2"
               />
             </div>
@@ -1107,8 +1193,33 @@ export function StudentManagementPage() {
                 <label className="mb-1 block text-xs font-medium text-slate-700">Active Backlogs</label>
                 <input
                   type="number"
+                  min={0}
                   value={editForm.activeBacklogs}
                   onChange={(e) => setEditForm({ ...editForm, activeBacklogs: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">10th %</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={100}
+                  value={editForm.tenthPercent}
+                  onChange={(e) => setEditForm({ ...editForm, tenthPercent: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">12th %</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={100}
+                  value={editForm.twelfthPercent}
+                  onChange={(e) => setEditForm({ ...editForm, twelfthPercent: Number(e.target.value) })}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2"
                 />
               </div>
@@ -1215,7 +1326,7 @@ export function StudentManagementPage() {
             <label className="mb-1 block text-xs font-medium text-slate-700">Spreadsheet File (.xlsx, .csv) *</label>
             <input
               type="file"
-              accept=".xlsx,.xls,.csv"
+              accept=".xlsx,.csv"
               required
               onChange={(e) => {
                 const file = e.target.files?.[0] || null;
@@ -1261,7 +1372,7 @@ export function StudentManagementPage() {
         open={pasteModalOpen}
         onClose={() => setPasteModalOpen(false)}
         title="Paste Student List (CSV / TSV)"
-        subtitle="Paste rows formatted as: roll_number, full_name, email, section, cgpa, password"
+        subtitle="Paste rows as: roll_number, full_name, email, section, cgpa, active_backlogs, tenth_percent, twelfth_percent, password"
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handlePasteBulkImport} className="space-y-4 text-sm">
@@ -1301,7 +1412,7 @@ export function StudentManagementPage() {
             required
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
-            placeholder={`UAI2027CS101, Aarav Sharma, aarav@universalai.in, A, 8.75\nUAI2027CS102, Diya Mehta, diya@universalai.in, A, 9.10`}
+            placeholder={`UAI2027CS101, Aarav Sharma, aarav@universalai.in, A, 8.75, 0, 91.5, 89.0\nUAI2027CS102, Diya Mehta, diya@universalai.in, A, 9.10, 0, 94.0, 92.5`}
             className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs"
           />
 

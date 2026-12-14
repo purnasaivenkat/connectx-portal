@@ -199,6 +199,17 @@ async function getStudentAppCount(studentId: string): Promise<number> {
   return count ?? 0;
 }
 
+async function signStudentCertUrls(customFields: unknown) {
+  const cf = customFields && typeof customFields === 'object' ? (customFields as Record<string, unknown>) : {};
+  const tenthPath = typeof cf.tenthCertificateStoragePath === 'string' ? cf.tenthCertificateStoragePath : null;
+  const twelfthPath = typeof cf.twelfthCertificateStoragePath === 'string' ? cf.twelfthCertificateStoragePath : null;
+  const [tenthCertificateUrl, twelfthCertificateUrl] = await Promise.all([
+    tenthPath ? signResumeUrl(tenthPath) : Promise.resolve(null),
+    twelfthPath ? signResumeUrl(twelfthPath) : Promise.resolve(null),
+  ]);
+  return { tenthCertificateUrl, twelfthCertificateUrl };
+}
+
 // Student self-service endpoints
 studentsRouter.get(
   '/me',
@@ -214,12 +225,13 @@ studentsRouter.get(
       throw notFound('Student profile not found');
     }
 
-    const [count, signedResume] = await Promise.all([
+    const [count, signedResume, certUrls] = await Promise.all([
       getStudentAppCount(student.id),
       signResumeUrl(student.resume_storage_path),
+      signStudentCertUrls(student.custom_fields),
     ]);
 
-    return sendSuccess(res, mapStudentRecord(student, student.user_profiles, count, signedResume));
+    return sendSuccess(res, mapStudentRecord(student, student.user_profiles, count, signedResume, certUrls));
   })
 );
 
@@ -236,7 +248,7 @@ studentsRouter.patch(
 
     const { data: existing, error: findErr } = await supabaseAdmin
       .from('students')
-      .select('*')
+      .select('*, user_profiles!students_user_id_fkey(full_name)')
       .eq('user_id', req.user!.userId)
       .maybeSingle();
 
@@ -245,7 +257,27 @@ studentsRouter.patch(
     }
 
     const payload = parsed.data;
+    const rawBody = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
     if (req.user!.role === 'student') {
+      const existingFullName = String((existing as any).user_profiles?.full_name ?? '');
+      if (
+        payload.fullName !== undefined &&
+        payload.fullName.trim().toLowerCase() !== existingFullName.trim().toLowerCase()
+      ) {
+        throw forbidden(
+          'Full name is set by the Placement Cell Admin and cannot be modified by students.',
+          'FULLNAME_ADMIN_LOCKED'
+        );
+      }
+      if (
+        typeof rawBody.rollNumber === 'string' &&
+        rawBody.rollNumber.trim().toUpperCase() !== String(existing.roll_number ?? '').trim().toUpperCase()
+      ) {
+        throw forbidden(
+          'UAI ID / Roll Number is set by the Placement Cell Admin and cannot be modified by students.',
+          'ROLL_NUMBER_ADMIN_LOCKED'
+        );
+      }
       if (
         payload.batch !== undefined &&
         payload.batch.trim().toLowerCase() !== String(existing.batch ?? '').trim().toLowerCase()
@@ -257,28 +289,41 @@ studentsRouter.patch(
       }
       const requestedDept = payload.department ?? payload.branch;
       const existingDept = String(existing.department || existing.branch || '');
-        if (
-          requestedDept !== undefined &&
-          requestedDept.trim().toLowerCase() !== existingDept.trim().toLowerCase()
-        ) {
-          throw forbidden(
-            'Department / stream is assigned by the Placement Cell Admin and cannot be modified by students.',
-            'DEPARTMENT_ADMIN_LOCKED'
-          );
-        }
-        if (
-          payload.cgpa !== undefined &&
-          Math.abs(Number(payload.cgpa) - Number(existing.cgpa ?? 0)) > 0.001
-        ) {
-          throw forbidden(
-            'CGPA is maintained and updated exclusively by the Placement Cell Admin.',
-            'CGPA_ADMIN_LOCKED'
-          );
-        }
+      if (
+        requestedDept !== undefined &&
+        requestedDept.trim().toLowerCase() !== existingDept.trim().toLowerCase()
+      ) {
+        throw forbidden(
+          'Department / stream is assigned by the Placement Cell Admin and cannot be modified by students.',
+          'DEPARTMENT_ADMIN_LOCKED'
+        );
       }
+      if (
+        payload.cgpa !== undefined &&
+        Math.abs(Number(payload.cgpa) - Number(existing.cgpa ?? 0)) > 0.001
+      ) {
+        throw forbidden(
+          'CGPA is maintained and updated exclusively by the Placement Cell Admin.',
+          'CGPA_ADMIN_LOCKED'
+        );
+      }
+      if (
+        (payload.activeBacklogs !== undefined &&
+          Number(payload.activeBacklogs) !== Number(existing.active_backlogs ?? 0)) ||
+        (payload.tenthPercent !== undefined &&
+          Math.abs(Number(payload.tenthPercent) - Number(existing.tenth_percent ?? 0)) > 0.01) ||
+        (payload.twelfthPercent !== undefined &&
+          Math.abs(Number(payload.twelfthPercent) - Number(existing.twelfth_percent ?? 0)) > 0.01)
+      ) {
+        throw forbidden(
+          'Active backlogs, 10th %, and 12th % are maintained exclusively by the Placement Cell Admin.',
+          'ACADEMICS_ADMIN_LOCKED'
+        );
+      }
+    }
 
     const profilePatch: Record<string, unknown> = {};
-    if (payload.fullName) {
+    if (req.user!.role !== 'student' && payload.fullName) {
       profilePatch.full_name = payload.fullName.trim();
       profilePatch.avatar_initials = computeInitials(payload.fullName);
     }
@@ -296,18 +341,31 @@ studentsRouter.patch(
     if (payload.degree !== undefined) studentPatch.degree = payload.degree;
     if (payload.university !== undefined) studentPatch.university = payload.university;
     if (req.user!.role !== 'student' && payload.cgpa !== undefined) studentPatch.cgpa = payload.cgpa;
-    if (payload.activeBacklogs !== undefined) studentPatch.active_backlogs = payload.activeBacklogs;
-    if (payload.tenthPercent !== undefined) studentPatch.tenth_percent = payload.tenthPercent;
-    if (payload.twelfthPercent !== undefined) studentPatch.twelfth_percent = payload.twelfthPercent;
+    if (req.user!.role !== 'student' && payload.activeBacklogs !== undefined) {
+      studentPatch.active_backlogs = payload.activeBacklogs;
+    }
+    if (req.user!.role !== 'student' && payload.tenthPercent !== undefined) {
+      studentPatch.tenth_percent = payload.tenthPercent;
+    }
+    if (req.user!.role !== 'student' && payload.twelfthPercent !== undefined) {
+      studentPatch.twelfth_percent = payload.twelfthPercent;
+    }
     if (payload.skills !== undefined) studentPatch.skills = payload.skills;
     if (payload.projectsCount !== undefined) studentPatch.projects_count = payload.projectsCount;
     if (payload.certificationsCount !== undefined) studentPatch.certifications_count = payload.certificationsCount;
     if (payload.linkedinUrl !== undefined) studentPatch.linkedin_url = payload.linkedinUrl;
     if (payload.githubUrl !== undefined) studentPatch.github_url = payload.githubUrl;
     if (payload.customFields !== undefined) {
+      const sanitizedCustom = { ...payload.customFields };
+      if (req.user!.role === 'student') {
+        delete sanitizedCustom.tenthCertificateStoragePath;
+        delete sanitizedCustom.tenthCertificateUpdatedAt;
+        delete sanitizedCustom.twelfthCertificateStoragePath;
+        delete sanitizedCustom.twelfthCertificateUpdatedAt;
+      }
       studentPatch.custom_fields = {
         ...(existing.custom_fields && typeof existing.custom_fields === 'object' ? existing.custom_fields : {}),
-        ...payload.customFields,
+        ...sanitizedCustom,
       };
     }
     if (payload.profilePicUrl !== undefined) studentPatch.profile_pic_url = payload.profilePicUrl;
@@ -347,12 +405,17 @@ studentsRouter.patch(
       publishRealtimeEvent('directory_changed', { studentId: existing.id });
     }
 
-    const [count, signedResume] = await Promise.all([
+    const [count, signedResume, certUrls] = await Promise.all([
       getStudentAppCount(existing.id),
       signResumeUrl(updated.resume_storage_path),
+      signStudentCertUrls(updated.custom_fields),
     ]);
 
-    return sendSuccess(res, mapStudentRecord(updated, updated.user_profiles, count, signedResume), 'Profile updated');
+    return sendSuccess(
+      res,
+      mapStudentRecord(updated, updated.user_profiles, count, signedResume, certUrls),
+      'Profile updated'
+    );
   })
 );
 
@@ -415,15 +478,89 @@ studentsRouter.post(
       throw badRequest(updateErr?.message || 'Failed to save resume path');
     }
 
-    const [count, signedResume] = await Promise.all([
+    const [count, signedResume, certUrls] = await Promise.all([
       getStudentAppCount(student.id),
       signResumeUrl(storagePath),
+      signStudentCertUrls(updated.custom_fields),
     ]);
 
     return sendSuccess(
       res,
-      mapStudentRecord(updated, updated.user_profiles, count, signedResume),
+      mapStudentRecord(updated, updated.user_profiles, count, signedResume, certUrls),
       'Default PDF resume uploaded'
+    );
+  })
+);
+
+studentsRouter.post(
+  '/me/certificate/:kind',
+  requireAuth,
+  pdfUpload.single('certificate'),
+  asyncHandler(async (req, res) => {
+    const kind = String(req.params.kind ?? '').toLowerCase();
+    if (kind !== 'tenth' && kind !== 'twelfth') {
+      throw badRequest('Certificate kind must be "tenth" or "twelfth"', 'INVALID_CERTIFICATE_KIND');
+    }
+    if (!req.file) {
+      throw badRequest('A PDF certificate file is required', 'FILE_REQUIRED');
+    }
+    assertPdfBuffer(req.file);
+
+    const { data: student, error: findErr } = await supabaseAdmin
+      .from('students')
+      .select('id, custom_fields, resume_storage_path')
+      .eq('user_id', req.user!.userId)
+      .maybeSingle();
+
+    if (findErr || !student) {
+      throw notFound('Student profile not found');
+    }
+
+    const baseName = req.file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.pdf$/i, '');
+    const storagePath = `${req.user!.userId}/cert_${kind}_${Date.now()}_${baseName}.pdf`;
+
+    const { error: uploadErr } = await supabaseAdmin.storage
+      .from('student-resumes')
+      .upload(storagePath, req.file.buffer, {
+        contentType: 'application/pdf',
+        upsert: true,
+      });
+
+    if (uploadErr) {
+      throw badRequest(`Certificate upload failed: ${uploadErr.message}`, 'STORAGE_UPLOAD_FAILED');
+    }
+
+    const prevCustom =
+      student.custom_fields && typeof student.custom_fields === 'object'
+        ? { ...(student.custom_fields as Record<string, unknown>) }
+        : {};
+    const pathKey = kind === 'tenth' ? 'tenthCertificateStoragePath' : 'twelfthCertificateStoragePath';
+    const timeKey = kind === 'tenth' ? 'tenthCertificateUpdatedAt' : 'twelfthCertificateUpdatedAt';
+    const prevPath = typeof prevCustom[pathKey] === 'string' ? prevCustom[pathKey] : null;
+    if (prevPath && prevPath !== storagePath) {
+      await supabaseAdmin.storage.from('student-resumes').remove([prevPath]).catch(() => {});
+    }
+
+    const updatedCustom = {
+      ...prevCustom,
+      [pathKey]: storagePath,
+      [timeKey]: new Date().toISOString(),
+    };
+
+    const updated = await updateStudentSchemaResilient(student.id, {
+      custom_fields: updatedCustom,
+    });
+
+    const [count, signedResume, certUrls] = await Promise.all([
+      getStudentAppCount(student.id),
+      signResumeUrl(updated.resume_storage_path),
+      signStudentCertUrls(updated.custom_fields),
+    ]);
+
+    return sendSuccess(
+      res,
+      mapStudentRecord(updated, updated.user_profiles, count, signedResume, certUrls),
+      `${kind === 'tenth' ? '10th' : '12th'} certificate PDF uploaded`
     );
   })
 );
@@ -937,16 +1074,31 @@ async function fetchFilteredStudents(req: Request) {
   if (error) throw badRequest(error.message);
 
   const rows = data ?? [];
-  const signedMap = await signResumeMap(rows.map((r) => r.resume_storage_path));
+  const allDocPaths = rows.flatMap((r) => {
+    const cf = r.custom_fields && typeof r.custom_fields === 'object' ? (r.custom_fields as Record<string, unknown>) : {};
+    return [
+      r.resume_storage_path,
+      typeof cf.tenthCertificateStoragePath === 'string' ? cf.tenthCertificateStoragePath : null,
+      typeof cf.twelfthCertificateStoragePath === 'string' ? cf.twelfthCertificateStoragePath : null,
+    ];
+  });
+  const signedMap = await signResumeMap(allDocPaths);
 
-  let items = rows.map((row) =>
-    mapStudentRecord(
+  let items = rows.map((row) => {
+    const cf = row.custom_fields && typeof row.custom_fields === 'object' ? (row.custom_fields as Record<string, unknown>) : {};
+    const tenthPath = typeof cf.tenthCertificateStoragePath === 'string' ? cf.tenthCertificateStoragePath : null;
+    const twelfthPath = typeof cf.twelfthCertificateStoragePath === 'string' ? cf.twelfthCertificateStoragePath : null;
+    return mapStudentRecord(
       row,
       row.user_profiles,
       appCountMap.get(row.id) ?? 0,
-      row.resume_storage_path ? signedMap.get(row.resume_storage_path) ?? null : null
-    )
-  );
+      row.resume_storage_path ? signedMap.get(row.resume_storage_path) ?? null : null,
+      {
+        tenthCertificateUrl: tenthPath ? signedMap.get(tenthPath) ?? null : null,
+        twelfthCertificateUrl: twelfthPath ? signedMap.get(twelfthPath) ?? null : null,
+      }
+    );
+  });
 
   if (department && department !== 'ALL') {
     items = items.filter(
@@ -1046,12 +1198,13 @@ studentsRouter.get(
 
     if (error || !row) throw notFound('Student record not found');
 
-    const [count, signedResume] = await Promise.all([
+    const [count, signedResume, certUrls] = await Promise.all([
       getStudentAppCount(row.id),
       signResumeUrl(row.resume_storage_path),
+      signStudentCertUrls(row.custom_fields),
     ]);
 
-    return sendSuccess(res, mapStudentRecord(row, row.user_profiles, count, signedResume));
+    return sendSuccess(res, mapStudentRecord(row, row.user_profiles, count, signedResume, certUrls));
   })
 );
 
@@ -1184,9 +1337,10 @@ studentsRouter.patch(
 
     if (error || !updated) throw notFound('Student record not found');
 
-    const [count, signedResume] = await Promise.all([
+    const [count, signedResume, certUrls] = await Promise.all([
       getStudentAppCount(studentId),
       signResumeUrl(updated.resume_storage_path),
+      signStudentCertUrls(updated.custom_fields),
     ]);
 
     await recordAuditLog(
@@ -1212,7 +1366,7 @@ studentsRouter.patch(
 
     return sendSuccess(
       res,
-      mapStudentRecord(updated, updated.user_profiles, count, signedResume),
+      mapStudentRecord(updated, updated.user_profiles, count, signedResume, certUrls),
       'Verification status updated'
     );
   })
@@ -1319,16 +1473,17 @@ studentsRouter.patch(
       updated = data;
     }
 
-    const [count, signedResume] = await Promise.all([
+    const [count, signedResume, certUrls] = await Promise.all([
       getStudentAppCount(existing.id),
       signResumeUrl(updated.resume_storage_path),
+      signStudentCertUrls(updated.custom_fields),
     ]);
 
     publishRealtimeEvent('directory_changed', { studentId: existing.id });
     await recordAuditLog(req.user, 'STUDENT_UPDATED', `student:${existing.roll_number}`);
     return sendSuccess(
       res,
-      mapStudentRecord(updated, updated.user_profiles, count, signedResume),
+      mapStudentRecord(updated, updated.user_profiles, count, signedResume, certUrls),
       'Student updated'
     );
   })

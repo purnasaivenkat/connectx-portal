@@ -237,6 +237,22 @@ export const studentsService = {
     return simulateLatency(stu);
   },
 
+  async uploadCertificate(kind: 'tenth' | 'twelfth', file: File): Promise<StudentRecord> {
+    if (!API_CONFIG.useMockApi) {
+      const formData = new FormData();
+      formData.append('certificate', file);
+      return apiRequest<StudentRecord>(`/students/me/certificate/${kind}`, {
+        method: 'POST',
+        body: formData,
+      });
+    }
+    const stu = mockStore.students[0];
+    if (!stu) throw new Error('No student profile in mock store');
+    if (kind === 'tenth') stu.tenthCertificateUrl = file.name;
+    else stu.twelfthCertificateUrl = file.name;
+    return simulateLatency(stu);
+  },
+
   async listMyNotifications(): Promise<StudentNotification[]> {
     if (!API_CONFIG.useMockApi) return apiRequest<StudentNotification[]>('/students/me/notifications');
     return simulateLatency([]);

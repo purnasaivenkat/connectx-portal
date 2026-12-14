@@ -298,6 +298,9 @@ describe('Dynamic Cohorts, System Config & Excel Template/Import', () => {
     expect(rows.length).toBe(2);
     expect(rows[0].rollNumber).toBe('UAI2027CS101');
     expect(rows[0].batch).toBe('Batch 1');
+    expect(rows[0].tenthPercent).toBe(88);
+    expect(rows[0].twelfthPercent).toBe(86);
+    expect(rows[0].activeBacklogs).toBe(0);
     expect(rows[0].customFields?.hackerrankUrl).toBe('https://hackerrank.com/profile/demo');
 
     const csvBuf = Buffer.from('roll_number,full_name,email,cgpa\nUAI901,Riya Rao,riya@universalai.in,bad_cgpa\n');
@@ -1153,6 +1156,17 @@ describe('Recruitment Scores, Calendar Rescheduling & Executive Email HTML', () 
       if (table === 'applications') {
         return { update: () => ({ eq: async () => ({ error: null }) }) } as any;
       }
+      if (table === 'calendar_events') {
+        return {
+          select: () => ({
+            eq: () => ({
+              neq: () => ({
+                order: async () => ({ data: [], error: null }),
+              }),
+            }),
+          }),
+        } as any;
+      }
       if (table === 'email_automation_rules' || table === 'email_templates' || table === 'system_settings') {
         return {
           select: () => ({
@@ -1519,5 +1533,327 @@ describe('Recruitment Scores, Calendar Rescheduling & Executive Email HTML', () 
     expect(sentEmails[0].to).toBe('eligible@universalai.in');
     expect(portalNotifications).toHaveLength(1);
     expect(portalNotifications[0].student_id).toBe('stu-eligible');
+  });
+
+  it('locks student fullName, rollNumber, activeBacklogs, 10th%, and 12th% from self-modification', async () => {
+    mockAuthUser('student');
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'stu-user-1',
+                  email: 'student@universalai.in',
+                  full_name: 'Verified Student Name',
+                  role: 'student',
+                  avatar_initials: 'VS',
+                  is_active: true,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'students') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'stu-row-1',
+                  user_id: 'stu-user-1',
+                  roll_number: 'UAI2027CS001',
+                  batch: '2023-2027',
+                  department: 'Computer Science & AI',
+                  branch: 'Computer Science & AI',
+                  cgpa: 8.5,
+                  active_backlogs: 0,
+                  tenth_percent: 91,
+                  twelfth_percent: 89,
+                  user_profiles: { full_name: 'Verified Student Name' },
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      return {} as any;
+    });
+
+    const app = createApp();
+
+    const nameRes = await request(app)
+      .patch('/api/v1/students/me')
+      .set('Authorization', 'Bearer stu-jwt')
+      .send({ fullName: 'Changed Name' });
+    expect(nameRes.status).toBe(403);
+    expect(nameRes.body.code).toBe('FULLNAME_ADMIN_LOCKED');
+
+    const rollRes = await request(app)
+      .patch('/api/v1/students/me')
+      .set('Authorization', 'Bearer stu-jwt')
+      .send({ rollNumber: 'UAI999' });
+    expect(rollRes.status).toBe(403);
+    expect(rollRes.body.code).toBe('ROLL_NUMBER_ADMIN_LOCKED');
+
+    const backlogRes = await request(app)
+      .patch('/api/v1/students/me')
+      .set('Authorization', 'Bearer stu-jwt')
+      .send({ activeBacklogs: 2 });
+    expect(backlogRes.status).toBe(403);
+    expect(backlogRes.body.code).toBe('ACADEMICS_ADMIN_LOCKED');
+
+    const tenthRes = await request(app)
+      .patch('/api/v1/students/me')
+      .set('Authorization', 'Bearer stu-jwt')
+      .send({ tenthPercent: 99 });
+    expect(tenthRes.status).toBe(403);
+    expect(tenthRes.body.code).toBe('ACADEMICS_ADMIN_LOCKED');
+
+    const twelfthRes = await request(app)
+      .patch('/api/v1/students/me')
+      .set('Authorization', 'Bearer stu-jwt')
+      .send({ twelfthPercent: 98 });
+    expect(twelfthRes.status).toBe(403);
+    expect(twelfthRes.body.code).toBe('ACADEMICS_ADMIN_LOCKED');
+
+    const authNameRes = await request(app)
+      .patch('/api/v1/auth/me')
+      .set('Authorization', 'Bearer stu-jwt')
+      .send({ fullName: 'Changed Name Via Auth' });
+    expect(authNameRes.status).toBe(403);
+    expect(authNameRes.body.code).toBe('FULLNAME_ADMIN_LOCKED');
+
+    const authDeptRes = await request(app)
+      .patch('/api/v1/auth/me')
+      .set('Authorization', 'Bearer stu-jwt')
+      .send({ department: 'Business & FinTech' });
+    expect(authDeptRes.status).toBe(403);
+    expect(authDeptRes.body.code).toBe('DEPARTMENT_ADMIN_LOCKED');
+  });
+
+  it('uploads 10th/12th certificate PDFs and returns drive-linked interviews from /interviews/me', async () => {
+    mockAuthUser('student');
+
+    const uploadMock = vi.fn().mockResolvedValue({ error: null });
+    const removeMock = vi.fn().mockResolvedValue({ error: null });
+    const createSignedUrlMock = vi.fn().mockResolvedValue({
+      data: { signedUrl: 'https://storage.supabase.co/cert-signed.pdf' },
+    });
+    vi.spyOn(supabaseAdmin.storage, 'from').mockImplementation(
+      () =>
+        ({
+          upload: uploadMock,
+          remove: removeMock,
+          createSignedUrl: createSignedUrlMock,
+        }) as any
+    );
+
+    vi.spyOn(supabaseAdmin, 'from').mockImplementation((table: string) => {
+      if (table === 'user_profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'stu-user-1',
+                  email: 'student@universalai.in',
+                  full_name: 'Verified Student Name',
+                  role: 'student',
+                  avatar_initials: 'VS',
+                  is_active: true,
+                  token_version: 1,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'students') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'stu-row-1',
+                  user_id: 'stu-user-1',
+                  roll_number: 'UAI2027CS001',
+                  batch: '2023-2027',
+                  department: 'Computer Science & AI',
+                  branch: 'Computer Science & AI',
+                  custom_fields: {},
+                  resume_storage_path: null,
+                },
+                error: null,
+              }),
+            }),
+          }),
+          update: (patch: any) => ({
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: {
+                    id: 'stu-row-1',
+                    user_id: 'stu-user-1',
+                    roll_number: 'UAI2027CS001',
+                    batch: '2023-2027',
+                    department: 'Computer Science & AI',
+                    branch: 'Computer Science & AI',
+                    skills: [],
+                    custom_fields: patch.custom_fields,
+                    user_profiles: {
+                      full_name: 'Verified Student Name',
+                      email: 'student@universalai.in',
+                    },
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'applications') {
+        return {
+          select: (_cols?: string, opts?: any) => {
+            if (opts?.head) {
+              return { eq: async () => ({ count: 1, error: null }) };
+            }
+            return {
+              eq: () => ({
+                neq: async () => ({
+                  data: [
+                    {
+                      id: 'app-1',
+                      drive_id: 'drv-1',
+                      status: 'in_process',
+                      current_round: 'Technical Interview',
+                      updated_at: '2026-12-14T10:00:00Z',
+                      placement_drives: {
+                        id: 'drv-1',
+                        title: 'Graduate Software Engineer',
+                        role_name: 'Software Engineer',
+                        location: 'Bengaluru',
+                        drive_date: '2026-12-20',
+                        company_id: 'comp-1',
+                        companies: { name: 'Google' },
+                      },
+                    },
+                  ],
+                  error: null,
+                }),
+              }),
+            };
+          },
+        } as any;
+      }
+      if (table === 'recruitment_pipeline') {
+        return {
+          select: () => ({
+            in: () => ({
+              order: async () => ({
+                data: [
+                  {
+                    id: 'pipe-1',
+                    application_id: 'app-1',
+                    current_stage_id: 'st-2',
+                    stage_status: 'scheduled',
+                    overall_status: 'active',
+                    score: 88,
+                    interviewer_notes: 'Strong DSA round',
+                    updated_at: '2026-12-14T10:00:00Z',
+                    recruitment_stages: {
+                      stage_id: 'st-2',
+                      stage_name: 'Technical Interview',
+                      stage_order: 2,
+                      stage_type: 'technical_interview',
+                    },
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'recruitment_stages') {
+        return {
+          select: () => ({
+            in: () => ({
+              eq: () => ({
+                order: async () => ({
+                  data: [
+                    { stage_id: 'st-1', drive_id: 'drv-1', stage_name: 'Online Test', stage_order: 1, stage_type: 'online_assessment' },
+                    { stage_id: 'st-2', drive_id: 'drv-1', stage_name: 'Technical Interview', stage_order: 2, stage_type: 'technical_interview' },
+                  ],
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'calendar_events') {
+        return {
+          select: () => ({
+            in: () => ({
+              neq: () => ({
+                order: async () => ({
+                  data: [
+                    {
+                      id: 'cal-1',
+                      drive_id: 'drv-1',
+                      stage_id: 'st-2',
+                      title: 'Google Technical Round',
+                      event_date: '2026-12-20',
+                      start_time: '10:30',
+                      end_time: '11:30',
+                      location_or_link: 'https://meet.google.com/abc-xyz',
+                      status: 'scheduled',
+                    },
+                  ],
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        } as any;
+      }
+      if (table === 'system_settings') {
+        return {
+          select: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+          }),
+        } as any;
+      }
+      return {} as any;
+    });
+
+    const app = createApp();
+
+    const certRes = await request(app)
+      .post('/api/v1/students/me/certificate/tenth')
+      .set('Authorization', 'Bearer stu-jwt')
+      .attach('certificate', Buffer.from('%PDF-1.4 tenth cert'), {
+        filename: 'tenth.pdf',
+        contentType: 'application/pdf',
+      });
+    expect(certRes.status).toBe(200);
+    expect(certRes.body.data.tenthCertificateUrl).toBe('https://storage.supabase.co/cert-signed.pdf');
+
+    const ivRes = await request(app)
+      .get('/api/v1/recruitment/interviews/me')
+      .set('Authorization', 'Bearer stu-jwt');
+    expect(ivRes.status).toBe(200);
+    expect(ivRes.body.data).toHaveLength(1);
+    expect(ivRes.body.data[0].companyName).toBe('Google');
+    expect(ivRes.body.data[0].venueOrLink).toBe('https://meet.google.com/abc-xyz');
+    expect(ivRes.body.data[0].stages).toHaveLength(2);
   });
 });

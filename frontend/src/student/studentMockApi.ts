@@ -16,6 +16,7 @@ import type {
   HackathonRegistration,
   PlacementDrive,
   PlacementGuideline,
+  StudentInterviewItem,
   StudentNotification,
   StudentRecord,
 } from '@/types';
@@ -67,9 +68,16 @@ export interface StudentEvent {
   date: string;
   title: string;
   kind: string;
+  eventType?: string;
+  status?: 'scheduled' | 'completed' | 'rescheduled' | 'cancelled';
+  driveId?: string;
+  companyName?: string;
+  startTime?: string;
+  endTime?: string;
   time: string;
   locationOrLink: string;
   color: string;
+  source?: 'calendar' | 'interview';
 }
 
 export function computeProfileCompletion(s: StudentRecord | null): number {
@@ -79,9 +87,10 @@ export function computeProfileCompletion(s: StudentRecord | null): number {
   if (s.branch?.trim()) score += 10;
   if (s.cgpa > 0) score += 15;
   if (s.tenthPercent > 0 && s.twelfthPercent > 0) score += 10;
-  if (s.skills.length > 0) score += 15;
+  if (s.skills.length > 0) score += 10;
   if (s.linkedinUrl?.trim() || s.githubUrl?.trim()) score += 10;
   if (s.resumeUrl || s.resumeStoragePath) score += 10;
+  if (s.tenthCertificateUrl || s.twelfthCertificateUrl) score += 5;
   return Math.min(100, score);
 }
 
@@ -169,6 +178,14 @@ export async function uploadStudentResume(file: File): Promise<StudentRecord> {
   return studentsService.uploadResume(file);
 }
 
+export async function uploadStudentCertificate(kind: 'tenth' | 'twelfth', file: File): Promise<StudentRecord> {
+  return studentsService.uploadCertificate(kind, file);
+}
+
+export async function fetchStudentInterviews(): Promise<StudentInterviewItem[]> {
+  return recruitmentService.listMyInterviews();
+}
+
 export async function fetchStudentOpportunities(): Promise<StudentOpportunity[]> {
   const drives = await drivesService.list();
   return drives
@@ -241,9 +258,16 @@ export async function fetchStudentEvents(): Promise<StudentEvent[]> {
     date: e.date,
     title: e.title,
     kind: e.eventType.replace(/_/g, ' '),
+    eventType: e.eventType,
+    status: e.status,
+    driveId: e.driveId,
+    companyName: e.companyName,
+    startTime: e.startTime,
+    endTime: e.endTime,
     time: `${e.startTime} - ${e.endTime}`,
     locationOrLink: e.locationOrLink,
     color: e.eventType === 'hackathon' ? 'blue' : 'navy',
+    source: 'calendar' as const,
   }));
 }
 

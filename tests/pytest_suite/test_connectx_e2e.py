@@ -323,7 +323,7 @@ class TestLiveSupabaseEndToEndFlow:
                 assert approve_res.status_code == 200
                 assert approve_res.json()["data"]["verificationStatus"] == "verified"
 
-            # 5. CGPA is Admin-only (student cannot change CGPA; Admin sets CGPA, student updates non-CGPA fields)
+            # 5. CGPA, Backlogs, 10th%, 12th%, & FullName are Admin-only (student gets 403; Admin sets them)
             cgpa_lock = requests.patch(
                 f"{API}/students/me",
                 headers=stu_hdr,
@@ -333,26 +333,45 @@ class TestLiveSupabaseEndToEndFlow:
             assert cgpa_lock.status_code == 403
             assert cgpa_lock.json()["code"] == "CGPA_ADMIN_LOCKED"
 
+            acad_lock = requests.patch(
+                f"{API}/students/me",
+                headers=stu_hdr,
+                json={"activeBacklogs": 1, "tenthPercent": 90, "twelfthPercent": 88},
+                timeout=10,
+            )
+            assert acad_lock.status_code == 403
+            assert acad_lock.json()["code"] == "ACADEMICS_ADMIN_LOCKED"
+
+            name_lock = requests.patch(
+                f"{API}/students/me",
+                headers=stu_hdr,
+                json={"fullName": "Self Renamed Student"},
+                timeout=10,
+            )
+            assert name_lock.status_code == 403
+            assert name_lock.json()["code"] == "FULLNAME_ADMIN_LOCKED"
+
             admin_cgpa = requests.patch(
                 f"{API}/students/{created_student_id}",
                 headers=admin_hdr,
-                json={"cgpa": 8.75},
+                json={"cgpa": 8.75, "activeBacklogs": 0, "tenthPercent": 90, "twelfthPercent": 88},
                 timeout=10,
             )
             assert admin_cgpa.status_code == 200
             assert admin_cgpa.json()["data"]["cgpa"] == 8.75
+            assert admin_cgpa.json()["data"]["tenthPercent"] == 90
 
             prof_upd = requests.patch(
                 f"{API}/students/me",
                 headers=stu_hdr,
-                json={"activeBacklogs": 0, "tenthPercent": 90, "twelfthPercent": 88},
+                json={"phone": "+91 9876543210", "skills": ["Python", "FastAPI"]},
                 timeout=10,
             )
             assert prof_upd.status_code == 200
             assert prof_upd.json()["data"]["cgpa"] == 8.75
             assert prof_upd.json()["data"]["verificationStatus"] == "verified"
 
-            # 6. Reject non-PDF resume upload & accept valid PDF as Default Profile Resume
+            # 6. Reject non-PDF resume/cert upload & accept valid PDF for Default Resume + 10th/12th Certificates
             non_pdf = requests.post(
                 f"{API}/students/me/resume",
                 headers=stu_hdr,
@@ -369,6 +388,24 @@ class TestLiveSupabaseEndToEndFlow:
             )
             assert ok_pdf.status_code == 200
             assert ok_pdf.json()["data"]["resumeUrl"] is not None
+
+            cert_10 = requests.post(
+                f"{API}/students/me/certificate/tenth",
+                headers=stu_hdr,
+                files={"certificate": ("tenth_cert.pdf", MINIMAL_VALID_PDF, "application/pdf")},
+                timeout=15,
+            )
+            assert cert_10.status_code == 200
+            assert cert_10.json()["data"]["tenthCertificateUrl"] is not None
+
+            cert_12 = requests.post(
+                f"{API}/students/me/certificate/twelfth",
+                headers=stu_hdr,
+                files={"certificate": ("twelfth_cert.pdf", MINIMAL_VALID_PDF, "application/pdf")},
+                timeout=15,
+            )
+            assert cert_12.status_code == 200
+            assert cert_12.json()["data"]["twelfthCertificateUrl"] is not None
 
             # 7. Admin creates Company + Company Slot with Eligibility Criteria + Rounds
             comp_res = requests.post(
@@ -472,6 +509,10 @@ class TestLiveSupabaseEndToEndFlow:
             pipe_res = requests.get(f"{API}/recruitment/pipeline?driveId={drive_id}", headers=admin_hdr, timeout=10)
             assert pipe_res.status_code == 200
             pipe_item = pipe_res.json()["data"][0]
+
+            iv_res = requests.get(f"{API}/recruitment/interviews/me", headers=stu_hdr, timeout=10)
+            assert iv_res.status_code == 200
+            assert any(iv["driveId"] == drive_id for iv in iv_res.json()["data"])
 
             offer_stage = drive["recruitmentStages"][2]
             adv_res = requests.patch(

@@ -278,6 +278,128 @@ recruitmentRouter.get(
   })
 );
 
+recruitmentRouter.get(
+  '/interviews/me',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const { data: student } = await supabaseAdmin
+      .from('students')
+      .select('id')
+      .eq('user_id', req.user!.userId)
+      .maybeSingle();
+
+    if (!student) return sendSuccess(res, []);
+
+    const { data: apps, error: appsErr } = await supabaseAdmin
+      .from('applications')
+      .select('id, drive_id, status, current_round, updated_at, placement_drives(id, title, role_name, location, work_mode, drive_date, company_id, companies(name, logo_url))')
+      .eq('student_id', student.id)
+      .neq('status', 'withdrawn');
+
+    if (appsErr) throw badRequest(appsErr.message);
+    if (!apps || apps.length === 0) return sendSuccess(res, []);
+
+    const appIds = apps.map((a) => a.id);
+    const driveIds = Array.from(new Set(apps.map((a) => a.drive_id).filter(Boolean)));
+
+    const [{ data: pipes }, { data: stagesRows }, { data: calRows }, companyFallback] = await Promise.all([
+      supabaseAdmin
+        .from('recruitment_pipeline')
+        .select('*, recruitment_stages(*)')
+        .in('application_id', appIds)
+        .order('updated_at', { ascending: false }),
+      driveIds.length > 0
+        ? supabaseAdmin
+            .from('recruitment_stages')
+            .select('*')
+            .in('drive_id', driveIds)
+            .eq('is_active', true)
+            .order('stage_order', { ascending: true })
+        : Promise.resolve({ data: [] as any[] }),
+      driveIds.length > 0
+        ? supabaseAdmin
+            .from('calendar_events')
+            .select('*')
+            .in('drive_id', driveIds)
+            .neq('status', 'cancelled')
+            .order('event_date', { ascending: true })
+        : Promise.resolve({ data: [] as any[] }),
+      readMediaFallbackMap('media_fallback_companies'),
+    ]);
+
+    const pipeByApp = new Map<string, any>();
+    for (const p of pipes ?? []) pipeByApp.set(p.application_id, p);
+
+    const stagesByDrive = new Map<string, any[]>();
+    for (const st of stagesRows ?? []) {
+      const list = stagesByDrive.get(st.drive_id) ?? [];
+      list.push(st);
+      stagesByDrive.set(st.drive_id, list);
+    }
+
+    const items = apps
+      .filter((app: any) => {
+        const pipe = pipeByApp.get(app.id);
+        return Boolean(pipe) || ['shortlisted', 'in_process', 'offered'].includes(app.status);
+      })
+      .map((app: any) => {
+        const drive = Array.isArray(app.placement_drives) ? app.placement_drives[0] : app.placement_drives ?? {};
+        const company = Array.isArray(drive.companies) ? drive.companies[0] : drive.companies ?? {};
+        const pipe = pipeByApp.get(app.id);
+        const driveStages = stagesByDrive.get(app.drive_id) ?? [];
+        const currentStage = pipe?.recruitment_stages ?? driveStages.find((s) => s.stage_name === app.current_round) ?? driveStages[0];
+
+        const driveEvents = (calRows ?? []).filter((e: any) => e.drive_id === app.drive_id);
+        const currentNameLower = String(currentStage?.stage_name ?? app.current_round ?? '').toLowerCase();
+        const matchedEvent =
+          driveEvents.find((e: any) => currentStage?.stage_id && e.stage_id === currentStage.stage_id) ??
+          driveEvents.find((e: any) => {
+            const t = String(e.title ?? '').toLowerCase();
+            return currentNameLower && (t.includes(currentNameLower) || currentNameLower.includes(t));
+          }) ??
+          driveEvents.find((e: any) => ['technical_interview', 'hr_interview', 'online_test'].includes(e.event_type)) ??
+          driveEvents[0];
+
+        const logoUrl = company.logo_url ?? (drive.company_id ? companyFallback[drive.company_id]?.imageUrl : undefined);
+
+        return {
+          id: pipe?.id ?? app.id,
+          pipelineId: pipe?.id,
+          applicationId: app.id,
+          driveId: app.drive_id,
+          driveTitle: drive.title ?? '',
+          roleName: drive.role_name ?? drive.title ?? '',
+          companyName: company.name ?? '',
+          companyLogoUrl: logoUrl ?? undefined,
+          currentStageId: pipe?.current_stage_id ?? currentStage?.stage_id,
+          currentStageName: currentStage?.stage_name ?? app.current_round ?? 'Interview Round',
+          stageOrder: Number(currentStage?.stage_order ?? 1),
+          stageType: currentStage?.stage_type ?? 'technical_interview',
+          stageStatus: pipe?.stage_status ?? 'scheduled',
+          overallStatus: pipe?.overall_status ?? 'active',
+          score: pipe?.score !== null && pipe?.score !== undefined ? Number(pipe.score) : undefined,
+          interviewerNotes: pipe?.interviewer_notes ?? undefined,
+          scheduleDate: matchedEvent?.event_date ?? drive.drive_date ?? undefined,
+          startTime: matchedEvent?.start_time ?? undefined,
+          endTime: matchedEvent?.end_time ?? undefined,
+          venueOrLink: matchedEvent?.location_or_link ?? drive.location ?? undefined,
+          calendarEventTitle: matchedEvent?.title ?? undefined,
+          calendarStatus: matchedEvent?.status ?? undefined,
+          stages: driveStages.map((s: any) => ({
+            stageId: s.stage_id,
+            stageName: s.stage_name,
+            stageOrder: Number(s.stage_order),
+            stageType: s.stage_type,
+          })),
+          updatedAt: pipe?.updated_at ?? app.updated_at,
+        };
+      })
+      .sort((a: any, b: any) => String(a.scheduleDate ?? '9999').localeCompare(String(b.scheduleDate ?? '9999')));
+
+    return sendSuccess(res, items);
+  })
+);
+
 recruitmentRouter.post(
   '/pipeline',
   requireAuth,
@@ -610,6 +732,33 @@ recruitmentRouter.patch(
 
     const trigger = mapStageStatusToTrigger(targetEntryStatus);
     if (trigger && studentEmail && !(movedToNewStage && trigger === 'round_passed')) {
+      let scheduleTimeLabel = 'See Portal Calendar';
+      let venueOrLinkLabel = 'Check Student Portal';
+      if (drive?.id) {
+        try {
+          const { data: calMatches } = await supabaseAdmin
+            .from('calendar_events')
+            .select('*')
+            .eq('drive_id', drive.id)
+            .neq('status', 'cancelled')
+            .order('event_date', { ascending: true });
+          const stageLower = String(targetStage.stage_name ?? '').toLowerCase();
+          const matchedCal =
+            (calMatches ?? []).find((e: any) => e.stage_id && e.stage_id === targetStage.stage_id) ??
+            (calMatches ?? []).find((e: any) => {
+              const titleLower = String(e.title ?? '').toLowerCase();
+              return stageLower && (titleLower.includes(stageLower) || stageLower.includes(titleLower));
+            }) ??
+            (calMatches ?? [])[0];
+          if (matchedCal) {
+            scheduleTimeLabel = `${matchedCal.event_date} ${matchedCal.start_time} - ${matchedCal.end_time}`;
+            venueOrLinkLabel = matchedCal.location_or_link || venueOrLinkLabel;
+          }
+        } catch {
+          // Fallback cleanly to Portal Calendar links if schedule lookup fails
+        }
+      }
+
       await dispatchLifecycleEmail({
         triggerEvent: trigger,
         recipientEmail: studentEmail,
@@ -626,8 +775,8 @@ recruitmentRouter.patch(
           drive_title: drive?.title ?? '',
           round_name: targetStage.stage_name,
           next_round_name: targetStage.stage_name,
-          schedule_time: 'See Portal Calendar',
-          venue_or_link: 'Check Student Portal',
+          schedule_time: scheduleTimeLabel,
+          venue_or_link: venueOrLinkLabel,
           offer_ctc: offerCtc ? `${offerCtc} LPA` : 'As per offer letter',
           remarks: patch.interviewerNotes ?? '',
         },

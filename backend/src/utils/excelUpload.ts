@@ -43,17 +43,17 @@ export interface ParsedStudentImportRow {
 }
 
 const COLUMN_ALIASES: Record<string, string[]> = {
-  rollNumber: ['roll', 'roll_number', 'roll number', 'rollno', 'roll no', 'student_id', 'student id', 'id', 'registration', 'enrollment', 'reg_no'],
+  rollNumber: ['roll', 'roll_number', 'roll number', 'rollno', 'roll no', 'student_id', 'student id', 'uai_id', 'uai id', 'id', 'registration', 'enrollment', 'reg_no'],
   fullName: ['name', 'full_name', 'full name', 'student_name', 'student name', 'student'],
   email: ['email', 'email_id', 'email address', 'mail', 'e-mail'],
   batch: ['batch', 'year', 'academic_year', 'academic year', 'cohort', 'class'],
-  department: ['department', 'dept', 'branch', 'program', 'school'],
+  department: ['department', 'dept', 'branch', 'program', 'school', 'stream'],
   section: ['section', 'sec', 'division', 'div'],
   phone: ['phone', 'mobile', 'contact', 'phone_number', 'phone number'],
-  cgpa: ['cgpa', 'gpa', 'grade'],
+  cgpa: ['cgpa', 'gpa', 'grade', 'cgpa / gpa'],
   activeBacklogs: ['active_backlogs', 'active backlogs', 'backlogs', 'backlog'],
-  tenthPercent: ['tenth_percent', '10th', '10th_percent', '10th %', 'tenth', 'ssc'],
-  twelfthPercent: ['twelfth_percent', '12th', '12th_percent', '12th %', 'twelfth', 'hsc'],
+  tenthPercent: ['tenth_percent', '10th', '10th_percent', '10th %', '10th percentage', 'tenth', 'tenth percentage', 'class 10', 'ssc'],
+  twelfthPercent: ['twelfth_percent', '12th', '12th_percent', '12th %', '12th percentage', 'twelfth', 'twelfth percentage', 'class 12', 'hsc'],
   skills: ['skills', 'tech_skills', 'technical_skills'],
   githubUrl: ['github', 'github_url', 'github url'],
   linkedinUrl: ['linkedin', 'linkedin_url', 'linkedin url'],
@@ -256,23 +256,145 @@ export async function generateStudentTemplateWorkbook(params: {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'ConnectX Placement Cell';
 
-  const ws = wb.addWorksheet('Students');
+  const ws = wb.addWorksheet('Students', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
   const keys = Object.keys(rows[0]);
   ws.columns = keys.map((key) => ({
     header: key,
     key,
-    width: Math.max(key.length + 4, 18),
+    width: Math.max(key.length + 5, 19),
+    style: {
+      alignment: { vertical: 'middle' },
+    },
   }));
   for (const r of rows) {
     ws.addRow(r);
   }
-  ws.getRow(1).font = { bold: true };
+
+  const headerRow = ws.getRow(1);
+  headerRow.height = 26;
+  headerRow.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B1E3D' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    cell.border = {
+      bottom: { style: 'medium', color: { argb: 'FF1D4ED8' } },
+    };
+  });
+
+  if (keys.length > 0) {
+    ws.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: 1, column: keys.length },
+    };
+  }
+
+  const colIndexOf = (name: string) => keys.indexOf(name) + 1;
+  const colLetter = (idx: number) => {
+    let col = '';
+    let n = idx;
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      col = String.fromCharCode(65 + rem) + col;
+      n = Math.floor((n - 1) / 26);
+    }
+    return col;
+  };
+
+  // Number formatting + Excel data validation across data entry rows 2..500
+  const maxTemplateRow = 500;
+  const batchColIdx = colIndexOf('batch');
+  const deptColIdx = colIndexOf('department');
+  const cgpaColIdx = colIndexOf('cgpa');
+  const backlogsColIdx = colIndexOf('active_backlogs');
+  const tenthColIdx = colIndexOf('tenth_percent');
+  const twelfthColIdx = colIndexOf('twelfth_percent');
+
+  if (cgpaColIdx > 0) ws.getColumn(cgpaColIdx).numFmt = '0.00';
+  if (backlogsColIdx > 0) ws.getColumn(backlogsColIdx).numFmt = '0';
+  if (tenthColIdx > 0) ws.getColumn(tenthColIdx).numFmt = '0.0';
+  if (twelfthColIdx > 0) ws.getColumn(twelfthColIdx).numFmt = '0.0';
+
+  const batchListFormula =
+    params.batches.length > 0
+      ? `"${params.batches.map((b) => sanitizeExcelCell(b)).join(',').slice(0, 240)}"`
+      : undefined;
+  const deptListFormula =
+    params.departments.length > 0
+      ? `"${params.departments.map((d) => sanitizeExcelCell(d)).join(',').slice(0, 240)}"`
+      : undefined;
+
+  for (let rowNum = 2; rowNum <= maxTemplateRow; rowNum += 1) {
+    if (batchColIdx > 0 && batchListFormula) {
+      ws.getCell(`${colLetter(batchColIdx)}${rowNum}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: [batchListFormula],
+        showErrorMessage: false,
+      };
+    }
+    if (deptColIdx > 0 && deptListFormula) {
+      ws.getCell(`${colLetter(deptColIdx)}${rowNum}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: [deptListFormula],
+        showErrorMessage: false,
+      };
+    }
+    if (cgpaColIdx > 0) {
+      ws.getCell(`${colLetter(cgpaColIdx)}${rowNum}`).dataValidation = {
+        type: 'decimal',
+        operator: 'between',
+        allowBlank: true,
+        formulae: [0, 10],
+        errorTitle: 'Invalid CGPA',
+        error: 'Enter CGPA between 0.00 and 10.00',
+      };
+    }
+    if (backlogsColIdx > 0) {
+      ws.getCell(`${colLetter(backlogsColIdx)}${rowNum}`).dataValidation = {
+        type: 'whole',
+        operator: 'between',
+        allowBlank: true,
+        formulae: [0, 50],
+        errorTitle: 'Invalid Backlogs',
+        error: 'Enter a whole number >= 0',
+      };
+    }
+    for (const pctIdx of [tenthColIdx, twelfthColIdx]) {
+      if (pctIdx > 0) {
+        ws.getCell(`${colLetter(pctIdx)}${rowNum}`).dataValidation = {
+          type: 'decimal',
+          operator: 'between',
+          allowBlank: true,
+          formulae: [0, 100],
+          errorTitle: 'Invalid Percentage',
+          error: 'Enter percentage between 0 and 100',
+        };
+      }
+    }
+  }
 
   const metaSheet = wb.addWorksheet('Reference_Settings');
   metaSheet.columns = [
-    { header: 'Setting', key: 'setting', width: 28 },
-    { header: 'Values', key: 'values', width: 70 },
+    { header: 'Setting', key: 'setting', width: 32 },
+    { header: 'Values / Specification', key: 'values', width: 78 },
   ];
+  metaSheet.getRow(1).eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B1E3D' } };
+  });
+  metaSheet.addRow({
+    setting: 'Defined Roster Columns',
+    values:
+      'Required: roll_number, full_name | Recommended: email, batch, department, section, phone, cgpa, active_backlogs, tenth_percent, twelfth_percent | Optional: skills, github_url, linkedin_url, password + configured custom fields',
+  });
+  metaSheet.addRow({
+    setting: 'Admin-Locked Academic Fields',
+    values:
+      'roll_number (UAI ID), full_name, batch, department, cgpa, active_backlogs (integer), tenth_percent (0-100), twelfth_percent (0-100). Re-uploading an existing roll_number safely updates those fields.',
+  });
   metaSheet.addRow({ setting: 'Configured Batches / Cohorts', values: sanitizeExcelCell(params.batches.join(', ')) });
   metaSheet.addRow({ setting: 'Configured Departments', values: sanitizeExcelCell(params.departments.join(', ')) });
   metaSheet.addRow({
@@ -289,7 +411,6 @@ export async function generateStudentTemplateWorkbook(params: {
     values:
       'Leave password blank to auto-generate temporary password. Use "Assign all uploaded students" checkbox during import to place every row into a single target batch.',
   });
-  metaSheet.getRow(1).font = { bold: true };
 
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return Buffer.from(arrayBuffer);

@@ -57,6 +57,7 @@ export function CalendarSchedulingPage() {
     title: '',
     eventType: 'technical_interview' as CalendarEventType,
     driveId: '',
+    stageId: '',
     companyName: '',
     date: todayLocal,
     startTime: '10:00',
@@ -70,6 +71,7 @@ export function CalendarSchedulingPage() {
     title: '',
     eventType: 'technical_interview' as CalendarEventType,
     driveId: '',
+    stageId: '',
     date: todayLocal,
     startTime: '10:00',
     endTime: '12:00',
@@ -113,6 +115,7 @@ export function CalendarSchedulingPage() {
       title: evt.title,
       eventType: evt.eventType,
       driveId: evt.driveId ?? '',
+      stageId: evt.stageId ?? '',
       date: evt.date,
       startTime: evt.startTime,
       endTime: evt.endTime,
@@ -140,6 +143,7 @@ export function CalendarSchedulingPage() {
         title: form.title.trim(),
         eventType: form.eventType,
         driveId: form.driveId || undefined,
+        stageId: form.stageId || undefined,
         companyName: linkedDrive?.companyName || form.companyName.trim() || undefined,
         date: form.date,
         startTime: form.startTime,
@@ -155,6 +159,7 @@ export function CalendarSchedulingPage() {
         title: '',
         eventType: 'technical_interview',
         driveId: '',
+        stageId: '',
         companyName: '',
         date: todayLocal,
         startTime: '10:00',
@@ -186,6 +191,7 @@ export function CalendarSchedulingPage() {
         title: editForm.title.trim(),
         eventType: editForm.eventType,
         driveId: editForm.driveId || undefined,
+        stageId: editForm.stageId || undefined,
         date: editForm.date,
         startTime: editForm.startTime,
         endTime: editForm.endTime,
@@ -600,6 +606,7 @@ export function CalendarSchedulingPage() {
                   setForm({
                     ...form,
                     driveId: nextDriveId,
+                    stageId: '',
                     companyName: match ? match.companyName : form.companyName,
                   });
                 }}
@@ -614,6 +621,28 @@ export function CalendarSchedulingPage() {
               </select>
             </div>
           </div>
+          {form.driveId && (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Linked Drive Round / Interview Stage (Optional — auto-links to Student Interviews)
+              </label>
+              <select
+                value={form.stageId}
+                onChange={(e) => setForm({ ...form, stageId: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">All Drive Stages / Auto-Match</option>
+                {(drives.find((d) => d.id === form.driveId)?.recruitmentStages ?? [])
+                  .filter((st) => st.isActive)
+                  .sort((a, b) => a.stageOrder - b.stageOrder)
+                  .map((st) => (
+                    <option key={st.stageId} value={st.stageId}>
+                      Round {st.stageOrder}: {st.stageName}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Date</label>

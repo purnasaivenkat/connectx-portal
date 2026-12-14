@@ -1267,6 +1267,7 @@ calendarRouter.patch(
         .enum(['pre_placement_talk', 'online_test', 'technical_interview', 'hr_interview', 'hackathon', 'deadline'])
         .optional(),
       driveId: z.string().uuid().nullable().optional(),
+      stageId: z.string().uuid().nullable().optional(),
       date: z.string().optional(),
       startTime: z.string().optional(),
       endTime: z.string().optional(),
@@ -1284,6 +1285,7 @@ calendarRouter.patch(
     if (p.title !== undefined) patch.title = p.title.trim();
     if (p.eventType !== undefined) patch.event_type = p.eventType;
     if (p.driveId !== undefined) patch.drive_id = p.driveId;
+    if (p.stageId !== undefined) patch.stage_id = p.stageId;
     if (p.date !== undefined) patch.event_date = p.date;
     if (p.startTime !== undefined) patch.start_time = p.startTime;
     if (p.endTime !== undefined) patch.end_time = p.endTime;

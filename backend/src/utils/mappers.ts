@@ -31,11 +31,20 @@ export function mapStudentRecord(
   row: Record<string, any>,
   userProfile?: Record<string, any> | null,
   applicationsCount = 0,
-  resumeSignedUrl?: string | null
+  resumeSignedUrl?: string | null,
+  certUrls?: { tenthCertificateUrl?: string | null; twelfthCertificateUrl?: string | null }
 ) {
   const profile = userProfile ?? row.user_profiles ?? {};
   const customFields =
     row.custom_fields && typeof row.custom_fields === 'object' ? row.custom_fields : {};
+  const tenthPath =
+    typeof customFields.tenthCertificateStoragePath === 'string'
+      ? customFields.tenthCertificateStoragePath
+      : undefined;
+  const twelfthPath =
+    typeof customFields.twelfthCertificateStoragePath === 'string'
+      ? customFields.twelfthCertificateStoragePath
+      : undefined;
   return {
     id: row.id,
     userId: row.user_id,
@@ -63,6 +72,10 @@ export function mapStudentRecord(
     resumeUrl: resumeSignedUrl ?? row.resume_storage_path ?? undefined,
     resumeStoragePath: row.resume_storage_path ?? undefined,
     resumeUpdatedAt: row.resume_updated_at ?? undefined,
+    tenthCertificateUrl: certUrls?.tenthCertificateUrl ?? undefined,
+    tenthCertificateStoragePath: tenthPath,
+    twelfthCertificateUrl: certUrls?.twelfthCertificateUrl ?? undefined,
+    twelfthCertificateStoragePath: twelfthPath,
     verificationStatus: row.verification_status ?? 'pending',
     placementStatus: row.placement_status ?? 'unplaced',
     placedCompanyName: row.placed_company_name ?? undefined,
