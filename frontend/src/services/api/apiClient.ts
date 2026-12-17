@@ -24,13 +24,29 @@ function markSessionExpiredNotice() {
   }
 }
 
+function resolveApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim();
+  if (!configured) return '/api/v1';
+  if (
+    typeof window !== 'undefined' &&
+    configured.includes('localhost') &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1'
+  ) {
+    return '/api/v1';
+  }
+  return configured;
+}
+
 export const API_CONFIG = {
-  baseUrl: import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api/v1',
+  baseUrl: resolveApiBaseUrl(),
   useMockApi:
     import.meta.env.MODE === 'test'
       ? import.meta.env.VITE_USE_MOCK_API !== 'false'
       : import.meta.env.VITE_USE_MOCK_API === 'true',
-  studentPortalUrl: import.meta.env.VITE_STUDENT_PORTAL_URL || 'http://localhost:5174',
+  studentPortalUrl:
+    import.meta.env.VITE_STUDENT_PORTAL_URL ||
+    (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173'),
 };
 
 type SessionListener = (session: AuthSession | null) => void;

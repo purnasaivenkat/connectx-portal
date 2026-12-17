@@ -95,28 +95,27 @@ export function createApp() {
   });
 
   app.use(helmet());
+  const localLanOriginRegex =
+    /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(:\d+)?$/;
   app.use(
-    cors({
-      origin: (origin, callback) => {
-        if (!origin) {
-          callback(null, true);
-          return;
-        }
-        if (env.corsOrigins.includes(origin)) {
-          callback(null, true);
-          return;
-        }
-        if (env.nodeEnv !== 'production' && env.corsOrigins.includes('*')) {
-          callback(null, true);
-          return;
-        }
-        if (env.nodeEnv !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-          callback(null, true);
-          return;
-        }
-        callback(new AppError(`Origin ${origin} not allowed by CORS`, 403, 'CORS_BLOCKED'));
-      },
-      credentials: true,
+    cors((req, callback) => {
+      const origin = req.header('origin');
+      const host = req.header('host');
+      const sameHostHttp = host ? `http://${host}` : '';
+      const sameHostHttps = host ? `https://${host}` : '';
+      const allowed =
+        !origin ||
+        origin === sameHostHttp ||
+        origin === sameHostHttps ||
+        env.corsOrigins.includes(origin) ||
+        localLanOriginRegex.test(origin) ||
+        (env.nodeEnv !== 'production' && env.corsOrigins.includes('*'));
+
+      if (allowed) {
+        callback(null, { origin: true, credentials: true });
+        return;
+      }
+      callback(new AppError(`Origin ${origin} not allowed by CORS`, 403, 'CORS_BLOCKED'));
     })
   );
   app.use(express.json({ limit: '5mb' }));
