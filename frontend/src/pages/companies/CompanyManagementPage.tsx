@@ -18,6 +18,14 @@ import type { Company, CompanyTier } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { companiesService, mediaService } from '@/services/api';
 import { API_CONFIG } from '@/services/api/apiClient';
+import {
+  isValidEmail,
+  isValidHttpUrl,
+  isValidPhone,
+  parseNumberInput,
+  requireMinText,
+  validateNumberBounds,
+} from '@/utils/validation';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader } from '@/components/ui';
 
 function compressLogoFallback(file: File, maxDim = 256): Promise<string> {
@@ -48,6 +56,7 @@ export function CompanyManagementPage() {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [tier, setTier] = useState<CompanyTier | 'ALL'>('ALL');
@@ -145,10 +154,40 @@ export function CompanyManagementPage() {
     e.preventDefault();
     if (saving || uploadingLogo) return;
     setError(null);
+    setModalError(null);
+
+    const normalizedWebsite =
+      form.website.trim() && !/^https?:\/\//i.test(form.website.trim())
+        ? `https://${form.website.trim()}`
+        : form.website.trim();
+
+    const validationErr =
+      requireMinText(form.name, 'Company Name', 2) ||
+      requireMinText(form.industry, 'Industry', 2) ||
+      validateNumberBounds(form.avgCtcLpa, 'Avg CTC (LPA)', 0, 500) ||
+      requireMinText(form.hqLocation, 'HQ Location', 2) ||
+      (!isValidHttpUrl(normalizedWebsite) ? 'Website must be a valid URL (e.g., https://company.com).' : null) ||
+      requireMinText(form.hrContactName, 'HR Contact Name', 2) ||
+      (!isValidEmail(form.hrContactEmail) ? 'HR Email must be a valid email address.' : null) ||
+      (!isValidPhone(form.hrContactPhone) ? 'HR Phone must contain 7 to 15 digits.' : null);
+
+    if (validationErr) {
+      setModalError(validationErr);
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
         ...form,
+        name: form.name.trim(),
+        industry: form.industry.trim(),
+        hqLocation: form.hqLocation.trim(),
+        website: normalizedWebsite,
+        hrContactName: form.hrContactName.trim(),
+        hrContactEmail: form.hrContactEmail.trim(),
+        hrContactPhone: form.hrContactPhone.trim(),
+        notes: form.notes.trim(),
         logoUrl: form.logoUrl.trim() || undefined,
         status: (form.mouSigned ? 'active' : 'onboarding') as 'active' | 'onboarding',
       };
@@ -176,7 +215,9 @@ export function CompanyManagementPage() {
         notes: '',
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save company');
+      const msg = err instanceof Error ? err.message : 'Failed to save company';
+      setModalError(msg);
+      setError(msg);
     } finally {
       setSaving(false);
     }
@@ -400,6 +441,7 @@ export function CompanyManagementPage() {
       <Modal
         open={createOpen}
         onClose={() => {
+          setModalError(null);
           setCreateOpen(false);
           setEditingCompanyId(null);
         }}
@@ -407,6 +449,11 @@ export function CompanyManagementPage() {
         subtitle="Creates or updates a shared record in the `companies` table."
       >
         <form onSubmit={handleCreate} className="space-y-3.5 text-sm">
+          {modalError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {modalError}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Company Name</label>
@@ -448,9 +495,11 @@ export function CompanyManagementPage() {
               <label className="mb-1 block text-xs font-medium text-slate-700">Avg CTC (LPA)</label>
               <input
                 type="number"
+                min={0}
+                max={500}
                 step="0.5"
                 value={form.avgCtcLpa}
-                onChange={(e) => setForm({ ...form, avgCtcLpa: Number(e.target.value) })}
+                onChange={(e) => setForm({ ...form, avgCtcLpa: parseNumberInput(e.target.value, 0) })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

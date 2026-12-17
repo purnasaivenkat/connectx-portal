@@ -473,7 +473,7 @@ applicationsRouter.patch(
       }
 
       if (studentEmail && (status === 'shortlisted' || status === 'rejected')) {
-        await dispatchLifecycleEmail({
+        void dispatchLifecycleEmail({
           triggerEvent: status === 'shortlisted' ? 'shortlisted' : 'round_failed',
           recipientEmail: studentEmail,
           recipientName: studentName,
@@ -490,6 +490,8 @@ applicationsRouter.patch(
             round_name: resolvedRoundName,
             remarks: status === 'rejected' ? 'Application not shortlisted for next stage.' : '',
           },
+        }).catch((err) => {
+          console.warn('[Applications] Background bulk status email failed:', err);
         });
       }
     }

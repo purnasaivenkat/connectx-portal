@@ -14,6 +14,7 @@ import type { CalendarEvent, CalendarEventType, PlacementDrive } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { useNotificationCenter } from '@/context/NotificationCenterContext';
 import { calendarService, drivesService } from '@/services/api';
+import { isValidDateStr, parseNumberInput, requireMinText, validateNumberBounds } from '@/utils/validation';
 import { Badge, Button, Card, CardHeader, ConfirmModal, Modal, PageHeader } from '@/components/ui';
 
 type EventStatusFilter = CalendarEvent['status'] | 'ALL';
@@ -39,6 +40,7 @@ export function CalendarSchedulingPage() {
   const [cancelTarget, setCancelTarget] = useState<CalendarEvent | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CalendarEvent | null>(null);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
+  const [createModalError, setCreateModalError] = useState<string | null>(null);
   const [editModalError, setEditModalError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<CalendarEventType | 'ALL'>('ALL');
   const [statusFilter, setStatusFilter] = useState<EventStatusFilter>('ALL');
@@ -130,12 +132,19 @@ export function CalendarSchedulingPage() {
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
     if (saving) return;
-    if (form.endTime < form.startTime) {
-      setError('End time must be after start time.');
+    setError(null);
+    setCreateModalError(null);
+    const validationErr =
+      requireMinText(form.title, 'Event Title', 2) ||
+      (!isValidDateStr(form.date) ? 'Event Date must be valid.' : null) ||
+      (form.endTime < form.startTime ? 'End time must be after start time.' : null) ||
+      requireMinText(form.locationOrLink, 'Venue / Link', 2) ||
+      validateNumberBounds(form.assignedStudentsCount, 'Candidates Count', 0, 10000, { integer: true });
+    if (validationErr) {
+      setCreateModalError(validationErr);
       return;
     }
     setSaving(true);
-    setError(null);
     setBanner(null);
     const linkedDrive = drives.find((d) => d.id === form.driveId);
     try {
@@ -169,7 +178,9 @@ export function CalendarSchedulingPage() {
         assignedStudentsCount: 0,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create event');
+      const msg = err instanceof Error ? err.message : 'Failed to create event';
+      setCreateModalError(msg);
+      setError(msg);
     } finally {
       setSaving(false);
     }
@@ -564,12 +575,20 @@ export function CalendarSchedulingPage() {
 
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setCreateModalError(null);
+          setCreateOpen(false);
+        }}
         title="Schedule Interview Slot or Campus Event"
         subtitle="Syncs calendar invites to Student Portal Notifications & Calendar."
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleCreate} className="space-y-3.5 text-sm">
+          {createModalError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {createModalError}
+            </div>
+          )}
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Event Title</label>
             <input
@@ -694,8 +713,11 @@ export function CalendarSchedulingPage() {
               <label className="mb-1 block text-xs font-medium text-slate-700">Candidates</label>
               <input
                 type="number"
+                min={0}
+                max={10000}
+                step={1}
                 value={form.assignedStudentsCount}
-                onChange={(e) => setForm({ ...form, assignedStudentsCount: Number(e.target.value) })}
+                onChange={(e) => setForm({ ...form, assignedStudentsCount: parseNumberInput(e.target.value, 0) })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

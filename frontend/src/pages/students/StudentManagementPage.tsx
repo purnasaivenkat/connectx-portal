@@ -23,6 +23,14 @@ import { useSystemConfig } from '@/context/SystemConfigContext';
 import { studentsService, type BulkImportSummary } from '@/services/api';
 import { exportToCsv, formatDate } from '@/utils/formatters';
 import {
+  isValidEmail,
+  isValidHttpUrl,
+  isValidPhone,
+  parseNumberInput,
+  requireMinText,
+  validateNumberBounds,
+} from '@/utils/validation';
+import {
   Badge,
   Button,
   Card,
@@ -41,6 +49,7 @@ export function StudentManagementPage() {
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -222,10 +231,36 @@ export function StudentManagementPage() {
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    setSaving(true);
+    if (saving) return;
     setError(null);
+    setModalError(null);
+
+    const { githubUrl, linkedinUrl, ...restCustom } = createForm.customValues;
+    const validationErr =
+      requireMinText(createForm.rollNumber, 'Roll Number', 3) ||
+      requireMinText(createForm.fullName, 'Full Name', 2) ||
+      (!isValidEmail(createForm.email) ? 'University Email must be a valid email address.' : null) ||
+      (createForm.phone.trim() && !isValidPhone(createForm.phone)
+        ? 'Phone number must contain 7 to 15 digits.'
+        : null) ||
+      validateNumberBounds(Number(createForm.cgpa), 'CGPA', 0, 10) ||
+      validateNumberBounds(Number(createForm.activeBacklogs), 'Active Backlogs', 0, 20, { integer: true }) ||
+      validateNumberBounds(Number(createForm.tenthPercent), '10th %', 0, 100) ||
+      validateNumberBounds(Number(createForm.twelfthPercent), '12th %', 0, 100) ||
+      (createForm.password && createForm.password.length < 8
+        ? 'Password must be at least 8 characters if specified.'
+        : null) ||
+      (githubUrl?.trim() && !isValidHttpUrl(githubUrl) ? 'GitHub URL must start with http:// or https://.' : null) ||
+      (linkedinUrl?.trim() && !isValidHttpUrl(linkedinUrl)
+        ? 'LinkedIn URL must start with http:// or https://.'
+        : null);
+    if (validationErr) {
+      setModalError(validationErr);
+      return;
+    }
+
+    setSaving(true);
     try {
-      const { githubUrl, linkedinUrl, ...restCustom } = createForm.customValues;
       const created = await studentsService.create({
         rollNumber: createForm.rollNumber.trim().toUpperCase(),
         fullName: createForm.fullName.trim(),
@@ -240,8 +275,8 @@ export function StudentManagementPage() {
         tenthPercent: Number(createForm.tenthPercent),
         twelfthPercent: Number(createForm.twelfthPercent),
         skills: createForm.skillsText.split(',').map((s) => s.trim()).filter(Boolean),
-        githubUrl: githubUrl || undefined,
-        linkedinUrl: linkedinUrl || undefined,
+        githubUrl: githubUrl?.trim() || undefined,
+        linkedinUrl: linkedinUrl?.trim() || undefined,
         customFields: restCustom,
         verificationStatus: createForm.verificationStatus,
         placementStatus: 'unplaced',
@@ -255,7 +290,9 @@ export function StudentManagementPage() {
       }
       flashNotice(`Added student ${created.rollNumber} to ${created.batch}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create student record');
+      const msg = err instanceof Error ? err.message : 'Failed to create student record';
+      setModalError(msg);
+      setError(msg);
     } finally {
       setSaving(false);
     }
@@ -263,11 +300,34 @@ export function StudentManagementPage() {
 
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!editTarget) return;
-    setSaving(true);
+    if (!editTarget || saving) return;
     setError(null);
+    setModalError(null);
+
+    const { githubUrl, linkedinUrl, ...restCustom } = editForm.customValues;
+    const validationErr =
+      requireMinText(editForm.fullName, 'Full Name', 2) ||
+      (editForm.phone.trim() && !isValidPhone(editForm.phone)
+        ? 'Phone number must contain 7 to 15 digits.'
+        : null) ||
+      validateNumberBounds(Number(editForm.cgpa), 'CGPA', 0, 10) ||
+      validateNumberBounds(Number(editForm.activeBacklogs), 'Active Backlogs', 0, 20, { integer: true }) ||
+      validateNumberBounds(Number(editForm.tenthPercent), '10th %', 0, 100) ||
+      validateNumberBounds(Number(editForm.twelfthPercent), '12th %', 0, 100) ||
+      (editForm.placedPackageLpa.trim()
+        ? validateNumberBounds(Number(editForm.placedPackageLpa), 'Placed Package (LPA)', 0, 500)
+        : null) ||
+      (githubUrl?.trim() && !isValidHttpUrl(githubUrl) ? 'GitHub URL must start with http:// or https://.' : null) ||
+      (linkedinUrl?.trim() && !isValidHttpUrl(linkedinUrl)
+        ? 'LinkedIn URL must start with http:// or https://.'
+        : null);
+    if (validationErr) {
+      setModalError(validationErr);
+      return;
+    }
+
+    setSaving(true);
     try {
-      const { githubUrl, linkedinUrl, ...restCustom } = editForm.customValues;
       const updated = await studentsService.updateRecord(editTarget.id, {
         fullName: editForm.fullName.trim(),
         phone: editForm.phone.trim(),
@@ -283,9 +343,9 @@ export function StudentManagementPage() {
         verificationStatus: editForm.verificationStatus,
         placementStatus: editForm.placementStatus,
         placedCompanyName: editForm.placedCompanyName.trim() || undefined,
-        placedPackageLpa: editForm.placedPackageLpa ? Number(editForm.placedPackageLpa) : undefined,
-        githubUrl: githubUrl || undefined,
-        linkedinUrl: linkedinUrl || undefined,
+        placedPackageLpa: editForm.placedPackageLpa.trim() ? Number(editForm.placedPackageLpa) : undefined,
+        githubUrl: githubUrl?.trim() || undefined,
+        linkedinUrl: linkedinUrl?.trim() || undefined,
         customFields: restCustom,
       });
       setStudents((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
@@ -293,7 +353,9 @@ export function StudentManagementPage() {
       setEditTarget(null);
       flashNotice(`Updated ${updated.rollNumber} (${updated.fullName}).`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update student record');
+      const msg = err instanceof Error ? err.message : 'Failed to update student record';
+      setModalError(msg);
+      setError(msg);
     } finally {
       setSaving(false);
     }
@@ -1000,12 +1062,20 @@ export function StudentManagementPage() {
       {/* ADD STUDENT MODAL */}
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setModalError(null);
+          setCreateOpen(false);
+        }}
         title="Add Student Record"
         subtitle="Creates Supabase account + directory profile inside the chosen cohort."
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleCreate} className="space-y-4 text-sm">
+          {modalError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {modalError}
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Roll Number *</label>
@@ -1160,12 +1230,20 @@ export function StudentManagementPage() {
       {/* EDIT STUDENT MODAL (Preserves Historical Cohort / Department Options) */}
       <Modal
         open={Boolean(editTarget)}
-        onClose={() => setEditTarget(null)}
+        onClose={() => {
+          setModalError(null);
+          setEditTarget(null);
+        }}
         title={`Edit Student — ${editTarget?.rollNumber || ''}`}
         maxWidth="max-w-2xl"
       >
         {editTarget && (
           <form onSubmit={handleSaveEdit} className="space-y-4 text-sm">
+            {modalError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                {modalError}
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Full Name</label>
@@ -1230,9 +1308,11 @@ export function StudentManagementPage() {
                 <label className="mb-1 block text-xs font-medium text-slate-700">CGPA</label>
                 <input
                   type="number"
+                  min={0}
+                  max={10}
                   step="0.01"
                   value={editForm.cgpa}
-                  onChange={(e) => setEditForm({ ...editForm, cgpa: Number(e.target.value) })}
+                  onChange={(e) => setEditForm({ ...editForm, cgpa: parseNumberInput(e.target.value, 0) })}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2"
                 />
               </div>

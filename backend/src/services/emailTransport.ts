@@ -83,13 +83,14 @@ class SmtpEmailTransport implements EmailTransport {
     }
 
     try {
+      const replyAddress = input.replyTo || env.email.smtpUser;
       const info = await this.getTransporter().sendMail({
         from: env.email.smtpFrom,
         to: input.to,
         subject: input.subject,
         text: input.text,
         html: input.html ?? wrapTextAsHtml(input.text),
-        ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+        ...(replyAddress ? { replyTo: replyAddress } : {}),
       });
       return {
         success: true,
@@ -231,7 +232,7 @@ export function wrapTextAsHtml(text: string): string {
     </tr>
     <tr>
       <td style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 24px;font-size:11px;line-height:1.5;color:#64748b;">
-        This is an automated placement communication from ConnectX Placement Portal &bull; Universal AI University. Please check your Student Portal for live schedule and round status updates.
+        This is an automated placement communication from ConnectX Placement Portal &bull; Universal AI University (Contact: AICONNECTX@universalai.in). Please check your Student Portal for live schedule and round status updates.
       </td>
     </tr>
   </table>

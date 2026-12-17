@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import { ConfirmModal, NotFoundPage, PdfPreviewModal, isSafeHttpPdfUrl } from '@/components/ui';
 import { downloadPdfFile, withoutPdfSidebarUrl } from '@/components/ui/PdfPreviewModal';
+import { isValidHttpUrl, isValidPhone, validateNumberBounds } from '@/utils/validation';
 import { useAuth } from '@/context/AuthContext';
 import { useNotificationCenter } from '@/context/NotificationCenterContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
@@ -2522,24 +2523,50 @@ function Profile() {
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (!form) return;
-    setSaving(true);
+    if (!form || saving) return;
     setStatusMsg('');
+    setIsError(false);
+
+    const { githubUrl, linkedinUrl, ...extraCustom } = customValues;
+    const effectiveLinkedin = (linkedinUrl ?? form.linkedinUrl ?? '').trim();
+    const effectiveGithub = (githubUrl ?? form.githubUrl ?? '').trim();
+
+    const validationErr =
+      (form.phone.trim() && !isValidPhone(form.phone)
+        ? 'Phone number must contain 7 to 15 digits.'
+        : null) ||
+      validateNumberBounds(Number(form.projectsCount ?? 0), 'Projects count', 0, 100, { integer: true }) ||
+      validateNumberBounds(Number(form.certificationsCount ?? 0), 'Certifications count', 0, 100, {
+        integer: true,
+      }) ||
+      (effectiveLinkedin && !isValidHttpUrl(effectiveLinkedin)
+        ? 'LinkedIn URL must start with http:// or https://.'
+        : null) ||
+      (effectiveGithub && !isValidHttpUrl(effectiveGithub)
+        ? 'GitHub URL must start with http:// or https://.'
+        : null);
+
+    if (validationErr) {
+      setIsError(true);
+      setStatusMsg(validationErr);
+      return;
+    }
+
+    setSaving(true);
     try {
-      const { githubUrl, linkedinUrl, ...extraCustom } = customValues;
       const updated = await updateStudentProfile({
-        phone: form.phone,
-        section: form.section,
-        degree: form.degree,
-        university: form.university,
+        phone: (form.phone ?? '').trim(),
+        section: (form.section ?? '').trim(),
+        degree: (form.degree ?? '').trim(),
+        university: (form.university ?? '').trim(),
         projectsCount: Number(form.projectsCount ?? 0),
         certificationsCount: Number(form.certificationsCount ?? 0),
         skills: skillsInput
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean),
-        linkedinUrl: linkedinUrl ?? form.linkedinUrl,
-        githubUrl: githubUrl ?? form.githubUrl,
+        linkedinUrl: effectiveLinkedin,
+        githubUrl: effectiveGithub,
         customFields: extraCustom,
       });
       setProfile(updated);

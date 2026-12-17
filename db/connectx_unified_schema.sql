@@ -509,7 +509,7 @@ CREATE TABLE IF NOT EXISTS public.platform_settings (
   id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   academic_cycle TEXT NOT NULL DEFAULT '2026-27',
   institution_name TEXT NOT NULL DEFAULT 'Universal AI University',
-  placement_cell_email TEXT NOT NULL DEFAULT 'placements@universalai.in',
+  placement_cell_email TEXT NOT NULL DEFAULT 'AICONNECTX@universalai.in',
   max_offers_per_student INT NOT NULL DEFAULT 2,
   dream_tier_threshold_lpa NUMERIC(6, 2) NOT NULL DEFAULT 12.0,
   super_dream_threshold_lpa NUMERIC(6, 2) NOT NULL DEFAULT 18.0,
@@ -1291,7 +1291,7 @@ INSERT INTO public.platform_settings (
   max_offers_per_student, dream_tier_threshold_lpa, super_dream_threshold_lpa,
   auto_verify_cgpa_from_erp, allow_student_self_withdraw, resend_sender_domain, rag_model_name
 ) VALUES (
-  1, '2026-27', 'Universal AI University', 'placements@universalai.in',
+  1, '2026-27', 'Universal AI University', 'AICONNECTX@universalai.in',
   2, 12.0, 18.0, TRUE, TRUE, 'universalai.in', 'future-scope'
 ) ON CONFLICT (id) DO NOTHING;
 

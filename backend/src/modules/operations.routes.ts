@@ -1608,7 +1608,7 @@ settingsRouter.get(
       branding: structure.branding,
       academicCycle: platformRes.data?.academic_cycle ?? '2026-27',
       institutionName: platformRes.data?.institution_name ?? structure.branding.fullName,
-      placementCellEmail: platformRes.data?.placement_cell_email ?? 'placements@universalai.in',
+      placementCellEmail: platformRes.data?.placement_cell_email ?? 'AICONNECTX@universalai.in',
       maxOffersPerStudent: Number(platformRes.data?.max_offers_per_student ?? 2),
       dreamTierThresholdLpa: Number(platformRes.data?.dream_tier_threshold_lpa ?? 12),
       superDreamThresholdLpa: Number(platformRes.data?.super_dream_threshold_lpa ?? 18),

@@ -4,12 +4,14 @@ import type { Hackathon, HackathonStatus } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { hackathonsService } from '@/services/api';
 import { formatDate } from '@/utils/formatters';
+import { isValidDateStr, requireMinText } from '@/utils/validation';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader } from '@/components/ui';
 
 export function HackathonsHubPage() {
   const { can } = useAuth();
   const [hackathons, setHackathons] = useState<Hackathon[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Hackathon | null>(null);
@@ -39,18 +41,45 @@ export function HackathonsHubPage() {
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
     if (saving) return;
-    setSaving(true);
     setError(null);
+    setModalError(null);
+
+    const validationErr =
+      requireMinText(form.title, 'Hackathon Title', 3) ||
+      requireMinText(form.organizer, 'Organizer', 2) ||
+      requireMinText(form.prizePool, 'Prize Pool', 2) ||
+      requireMinText(form.description, 'Description', 5) ||
+      (!isValidDateStr(form.startDate) || !isValidDateStr(form.endDate) || !isValidDateStr(form.registrationDeadline)
+        ? 'All hackathon dates must be valid.'
+        : null) ||
+      (form.endDate < form.startDate ? 'End Date cannot be earlier than Start Date.' : null) ||
+      (form.registrationDeadline > form.endDate
+        ? 'Registration Deadline cannot be after End Date.'
+        : null);
+
+    if (validationErr) {
+      setModalError(validationErr);
+      return;
+    }
+
+    setSaving(true);
     try {
       const created = await hackathonsService.create({
         ...form,
+        title: form.title.trim(),
+        organizer: form.organizer.trim(),
+        sponsorCompanyName: form.sponsorCompanyName.trim(),
+        prizePool: form.prizePool.trim(),
+        description: form.description.trim(),
         status: 'registration_open',
         tracks: form.tracksText.split(',').map((t) => t.trim()).filter(Boolean),
       });
       setHackathons((prev) => [created, ...prev]);
       setCreateOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create hackathon');
+      const msg = err instanceof Error ? err.message : 'Failed to create hackathon';
+      setModalError(msg);
+      setError(msg);
     } finally {
       setSaving(false);
     }
@@ -212,11 +241,19 @@ export function HackathonsHubPage() {
 
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setModalError(null);
+          setCreateOpen(false);
+        }}
         title="Launch New Hackathon"
         subtitle="Publishes directly to Student Portal Hackathons Hub."
       >
         <form onSubmit={handleCreate} className="space-y-3.5 text-sm">
+          {modalError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {modalError}
+            </div>
+          )}
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Hackathon Title</label>
             <input

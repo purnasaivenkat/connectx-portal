@@ -20,6 +20,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
 import { applicationsService, drivesService } from '@/services/api';
 import { exportToCsv, formatDate } from '@/utils/formatters';
+import { parseNumberInput, requireMinText, validateNumberBounds } from '@/utils/validation';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader, PaginationBar } from '@/components/ui';
 
 export function ApplicationsPage() {
@@ -28,6 +29,7 @@ export function ApplicationsPage() {
   const [applications, setApplications] = useState<Application[]>([]);
   const [drives, setDrives] = useState<PlacementDrive[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [selectedCompany, setSelectedCompany] = useState<string | null>(null);
   const [driveFilter, setDriveFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | 'ALL'>('ALL');
@@ -79,9 +81,20 @@ export function ApplicationsPage() {
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
     if (saving) return;
+    setError(null);
+    setModalError(null);
     const selectedDrive = drives.find((d) => d.id === form.driveId);
     if (!selectedDrive) {
-      setError('Please select an existing placement drive slot before adding an application.');
+      setModalError('Please select an existing placement drive slot before adding an application.');
+      return;
+    }
+    const validationErr =
+      requireMinText(form.studentName, 'Student Name', 2) ||
+      requireMinText(form.studentRollNumber, 'Roll Number', 3) ||
+      validateNumberBounds(form.studentCgpa, 'CGPA', 0, 10) ||
+      validateNumberBounds(form.activeBacklogs, 'Backlogs', 0, 20, { integer: true });
+    if (validationErr) {
+      setModalError(validationErr);
       return;
     }
     setSaving(true);
@@ -132,7 +145,9 @@ export function ApplicationsPage() {
         studentRollNumber: '',
       }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create application');
+      const msg = err instanceof Error ? err.message : 'Failed to create application';
+      setModalError(msg);
+      setError(msg);
     } finally {
       setSaving(false);
     }
@@ -741,11 +756,19 @@ export function ApplicationsPage() {
 
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setModalError(null);
+          setCreateOpen(false);
+        }}
         title="Record Student Application"
         subtitle="Automatically evaluates Eligibility Engine criteria when linked to a drive."
       >
         <form onSubmit={handleCreate} className="space-y-3.5 text-sm">
+          {modalError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {modalError}
+            </div>
+          )}
           {drives.length > 0 ? (
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Placement Drive</label>
@@ -825,9 +848,11 @@ export function ApplicationsPage() {
               <label className="mb-1 block text-xs font-medium text-slate-700">CGPA</label>
               <input
                 type="number"
+                min={0}
+                max={10}
                 step="0.01"
                 value={form.studentCgpa}
-                onChange={(e) => setForm({ ...form, studentCgpa: Number(e.target.value) })}
+                onChange={(e) => setForm({ ...form, studentCgpa: parseNumberInput(e.target.value, 0) })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -836,8 +861,10 @@ export function ApplicationsPage() {
               <input
                 type="number"
                 min={0}
+                max={20}
+                step={1}
                 value={form.activeBacklogs}
-                onChange={(e) => setForm({ ...form, activeBacklogs: Number(e.target.value) })}
+                onChange={(e) => setForm({ ...form, activeBacklogs: parseNumberInput(e.target.value, 0) })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

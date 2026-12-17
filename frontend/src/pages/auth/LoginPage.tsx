@@ -15,6 +15,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useSystemConfig } from '@/context/SystemConfigContext';
 import { API_CONFIG, consumeSessionExpiredNotice } from '@/services/api/apiClient';
+import { isValidEmail, requireMinText } from '@/utils/validation';
 import { Button } from '@/components/ui';
 
 const QUICK_ACCOUNTS = [
@@ -59,18 +60,41 @@ export function LoginPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
+
+    const trimmedEmail = email.trim();
+    if (!isValidEmail(trimmedEmail)) {
+      setError('Please enter a valid university or institutional email address.');
+      return;
+    }
+
+    if (mode === 'register') {
+      const regErr =
+        (registrationCodeRequired ? requireMinText(secretCode, 'Secret Enrollment Key', 2) : null) ||
+        requireMinText(rollNumber, 'Student ID / Roll Number', 3) ||
+        requireMinText(fullName, 'Full Name', 2) ||
+        (password.length < 8 ? 'Password must be at least 8 characters.' : null);
+      if (regErr) {
+        setError(regErr);
+        return;
+      }
+    } else if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       if (mode === 'login') {
-        await login({ email, password });
+        await login({ email: trimmedEmail, password });
       } else {
         await register({
-          fullName,
-          email,
+          fullName: fullName.trim(),
+          email: trimmedEmail,
           password,
-          rollNumber,
-          secretCode,
+          rollNumber: rollNumber.trim().toUpperCase(),
+          secretCode: secretCode.trim(),
         });
       }
     } catch (err) {

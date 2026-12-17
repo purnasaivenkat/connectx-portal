@@ -15,6 +15,13 @@ import { companiesService, drivesService, mediaService } from '@/services/api';
 import { API_CONFIG } from '@/services/api/apiClient';
 import { formatDate } from '@/utils/formatters';
 import { buildDefaultStages } from '@/utils/recruitmentStages';
+import {
+  isValidDateStr,
+  parseNumberInput,
+  parseOptionalNumberInput,
+  requireMinText,
+  validateNumberBounds,
+} from '@/utils/validation';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Modal, PageHeader } from '@/components/ui';
 import { RecruitmentStagesEditor } from '@/components/recruitment/RecruitmentStagesEditor';
 
@@ -33,6 +40,7 @@ export function PlacementDrivesPage() {
   const [deleting, setDeleting] = useState(false);
   const [downloadingZipId, setDownloadingZipId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const [companyMode, setCompanyMode] = useState<'existing' | 'new'>('new');
   const [uploadingCompanyLogo, setUploadingCompanyLogo] = useState(false);
@@ -86,6 +94,7 @@ export function PlacementDrivesPage() {
   }, [searchParams]);
 
   const openCreateModal = () => {
+    setModalError(null);
     setEditingDriveId(null);
     setCompanyMode(companies.length > 0 ? 'existing' : 'new');
     setForm({
@@ -105,8 +114,8 @@ export function PlacementDrivesPage() {
       driveDate: new Date(Date.now() + 21 * 86400_000).toISOString().slice(0, 10),
       minCgpa: 7.0,
       maxBacklogs: 0,
-      minTenthPercent: 0,
-      minTwelfthPercent: 0,
+      minTenthPercent: undefined,
+      minTwelfthPercent: undefined,
       allowedBatches: batches.length > 0 ? [batches[0]] : [],
       targetDepartment: 'ALL',
       autoEnrollEligible: false,
@@ -118,6 +127,7 @@ export function PlacementDrivesPage() {
   };
 
   const openEditModal = (drive: PlacementDrive) => {
+    setModalError(null);
     setEditingDriveId(drive.id);
     setCompanyMode('existing');
     setForm({
@@ -162,6 +172,47 @@ export function PlacementDrivesPage() {
     e.preventDefault();
     if (saving) return;
     setError(null);
+    setModalError(null);
+
+    if (!editingDriveId && (companyMode === 'new' || !form.companyId)) {
+      const compErr =
+        requireMinText(form.newCompanyName, 'Company Name', 2) ||
+        requireMinText(form.newCompanyIndustry, 'Industry', 2);
+      if (compErr) {
+        setModalError(compErr);
+        return;
+      }
+    }
+
+    const validationErr =
+      requireMinText(form.title, 'Drive Title', 2) ||
+      requireMinText(form.roleName, 'Role Name', 2) ||
+      requireMinText(form.ctcDisplay, 'CTC Display', 1) ||
+      validateNumberBounds(form.ctcNumericLpa, 'Numeric CTC (LPA)', 0, 500) ||
+      requireMinText(form.location, 'Location', 2) ||
+      validateNumberBounds(form.minCgpa, 'Min CGPA', 0, 10) ||
+      validateNumberBounds(form.maxBacklogs, 'Max Backlogs', 0, 20, { integer: true }) ||
+      validateNumberBounds(form.minTenthPercent, 'Min 10th %', 0, 100, { required: false }) ||
+      validateNumberBounds(form.minTwelfthPercent, 'Min 12th %', 0, 100, { required: false }) ||
+      (!isValidDateStr(form.applicationDeadline) ? 'Application Deadline must be a valid date.' : null) ||
+      (!isValidDateStr(form.driveDate) ? 'Drive Date must be a valid date.' : null) ||
+      (form.driveDate < form.applicationDeadline
+        ? 'Drive Date cannot be earlier than the Application Deadline.'
+        : null) ||
+      (form.allowedBatches.length === 0 ? 'Select at least one allowed cohort / batch.' : null) ||
+      (form.recruitmentStages.filter((s) => s.isActive).length === 0
+        ? 'Configure at least one active recruitment round.'
+        : null) ||
+      (form.recruitmentStages.some((s) => !s.stageName.trim())
+        ? 'Every recruitment round must have a valid name.'
+        : null) ||
+      requireMinText(form.description, 'Job Description Summary', 5);
+
+    if (validationErr) {
+      setModalError(validationErr);
+      return;
+    }
+
     setSaving(true);
 
     try {
@@ -178,19 +229,22 @@ export function PlacementDrivesPage() {
 
       if (editingDriveId) {
         const updated = await drivesService.update(editingDriveId, {
-          title: form.title,
-          roleName: form.roleName,
+          title: form.title.trim(),
+          roleName: form.roleName.trim(),
           driveType: form.driveType,
-          ctcDisplay: form.ctcDisplay,
+          ctcDisplay: form.ctcDisplay.trim(),
           ctcNumericLpa: form.ctcNumericLpa,
           stipendDisplay: form.stipendDisplay.trim() || undefined,
-          location: form.location,
+          location: form.location.trim(),
           workMode: form.workMode,
           applicationDeadline: form.applicationDeadline,
           driveDate: form.driveDate,
           eligibility: eligibilityPayload,
-          recruitmentStages: form.recruitmentStages,
-          description: form.description,
+          recruitmentStages: form.recruitmentStages.map((s) => ({
+            ...s,
+            stageName: s.stageName.trim(),
+          })),
+          description: form.description.trim(),
         });
         setDrives((prev) => prev.map((d) => (d.id === editingDriveId ? updated : d)));
         setModalOpen(false);
@@ -207,7 +261,7 @@ export function PlacementDrivesPage() {
           industry: form.newCompanyIndustry.trim() || 'Technology',
           tier: form.ctcNumericLpa >= 18 ? 'super_dream' : form.ctcNumericLpa >= 12 ? 'dream' : 'core',
           website: '',
-          hqLocation: form.location,
+          hqLocation: form.location.trim(),
           hrContactName: 'Placement HR Contact',
           hrContactEmail: '',
           hrContactPhone: '',
@@ -224,27 +278,32 @@ export function PlacementDrivesPage() {
       const created = await drivesService.create({
         companyId: targetCompanyId,
         companyName: targetCompanyName,
-        title: form.title,
-        roleName: form.roleName,
+        title: form.title.trim(),
+        roleName: form.roleName.trim(),
         driveType: form.driveType,
-        ctcDisplay: form.ctcDisplay,
+        ctcDisplay: form.ctcDisplay.trim(),
         ctcNumericLpa: form.ctcNumericLpa,
         stipendDisplay: form.stipendDisplay.trim() || undefined,
-        location: form.location,
+        location: form.location.trim(),
         workMode: form.workMode,
         status: can('drives:publish') ? 'open' : 'draft',
         applicationDeadline: form.applicationDeadline,
         driveDate: form.driveDate,
         eligibility: eligibilityPayload,
-        recruitmentStages: form.recruitmentStages,
-        description: form.description,
+        recruitmentStages: form.recruitmentStages.map((s) => ({
+          ...s,
+          stageName: s.stageName.trim(),
+        })),
+        description: form.description.trim(),
         createdBy: user?.fullName ?? 'Admin',
       });
 
       setDrives((prev) => [created, ...prev]);
       setModalOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save placement drive slot');
+      const msg = err instanceof Error ? err.message : 'Failed to save placement drive slot';
+      setModalError(msg);
+      setError(msg);
     } finally {
       setSaving(false);
     }
@@ -526,12 +585,20 @@ export function PlacementDrivesPage() {
       {/* Create / Edit Drive Modal */}
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          setModalError(null);
+          setModalOpen(false);
+        }}
         title={editingDriveId ? 'Edit Placement Drive' : 'Create New Placement Drive'}
         subtitle="Configure company, role, package, work mode, and Eligibility Engine criteria."
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleSubmit} className="space-y-4 text-sm">
+          {modalError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {modalError}
+            </div>
+          )}
           {!editingDriveId && (
             <div className="rounded-xl border border-uai-border bg-uai-royal-tint/40 p-3.5">
               <div className="mb-2 flex items-center justify-between">
@@ -696,9 +763,11 @@ export function PlacementDrivesPage() {
               <label className="mb-1 block text-xs font-medium text-slate-700">Numeric CTC (LPA)</label>
               <input
                 type="number"
+                min={0}
+                max={500}
                 step="0.5"
                 value={form.ctcNumericLpa}
-                onChange={(e) => setForm({ ...form, ctcNumericLpa: Number(e.target.value) })}
+                onChange={(e) => setForm({ ...form, ctcNumericLpa: parseNumberInput(e.target.value, 0) })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -746,9 +815,11 @@ export function PlacementDrivesPage() {
               <label className="mb-1 block text-xs font-medium text-slate-700">Min CGPA</label>
               <input
                 type="number"
+                min={0}
+                max={10}
                 step="0.1"
                 value={form.minCgpa}
-                onChange={(e) => setForm({ ...form, minCgpa: Number(e.target.value) })}
+                onChange={(e) => setForm({ ...form, minCgpa: parseNumberInput(e.target.value, 0) })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -756,8 +827,11 @@ export function PlacementDrivesPage() {
               <label className="mb-1 block text-xs font-medium text-slate-700">Max Backlogs</label>
               <input
                 type="number"
+                min={0}
+                max={20}
+                step={1}
                 value={form.maxBacklogs}
-                onChange={(e) => setForm({ ...form, maxBacklogs: Number(e.target.value) })}
+                onChange={(e) => setForm({ ...form, maxBacklogs: parseNumberInput(e.target.value, 0) })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -765,8 +839,12 @@ export function PlacementDrivesPage() {
               <label className="mb-1 block text-xs font-medium text-slate-700">Min 10th %</label>
               <input
                 type="number"
-                value={form.minTenthPercent}
-                onChange={(e) => setForm({ ...form, minTenthPercent: Number(e.target.value) })}
+                min={0}
+                max={100}
+                step="0.5"
+                placeholder="Optional"
+                value={form.minTenthPercent ?? ''}
+                onChange={(e) => setForm({ ...form, minTenthPercent: parseOptionalNumberInput(e.target.value) })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -774,8 +852,12 @@ export function PlacementDrivesPage() {
               <label className="mb-1 block text-xs font-medium text-slate-700">Min 12th %</label>
               <input
                 type="number"
-                value={form.minTwelfthPercent}
-                onChange={(e) => setForm({ ...form, minTwelfthPercent: Number(e.target.value) })}
+                min={0}
+                max={100}
+                step="0.5"
+                placeholder="Optional"
+                value={form.minTwelfthPercent ?? ''}
+                onChange={(e) => setForm({ ...form, minTwelfthPercent: parseOptionalNumberInput(e.target.value) })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

@@ -260,7 +260,9 @@ drivesRouter.post(
         sendNotification: true,
       });
     } else if (d.status === 'open') {
-      await notifyEligibleStudentsOfNewDrive(created.id).catch(() => {});
+      void notifyEligibleStudentsOfNewDrive(created.id).catch((err) => {
+        console.warn('[Drives] Background new-drive notification failed:', err);
+      });
     }
 
     publishRealtimeEvent('drives_changed', { driveId: created.id });
@@ -371,7 +373,9 @@ drivesRouter.patch(
           sendNotification: true,
         });
       } else {
-        await notifyEligibleStudentsOfNewDrive(driveId).catch(() => {});
+        void notifyEligibleStudentsOfNewDrive(driveId).catch((err) => {
+          console.warn('[Drives] Background new-drive notification failed:', err);
+        });
       }
     }
 
@@ -763,7 +767,7 @@ async function enrollMatchingEligibleStudents(
     }
 
     if (options.sendNotification && s.user_profiles?.email) {
-      await dispatchLifecycleEmail({
+      void dispatchLifecycleEmail({
         triggerEvent: 'shortlisted',
         recipientEmail: s.user_profiles.email,
         recipientName: s.user_profiles.full_name,
@@ -780,6 +784,8 @@ async function enrollMatchingEligibleStudents(
           drive_title: drive.title,
           round_name: targetStage.stage_name,
         },
+      }).catch((err) => {
+        console.warn('[Drives] Background enroll email failed:', err);
       });
     }
   }
